@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aurora Observability — Single Pane of Glass</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --mono:"SF Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --r-lg:22px; --r-md:16px; --r-sm:10px;
+  --ok:#30d158; --warn:#ffd60a; --crit:#ff453a; --info:#0a84ff; --purple:#bf5af2; --teal:#64d2ff; --orange:#ff9f0a; --pink:#ff375f;
+}
+[data-theme="dark"]{
+  --bg0:#0a0a12;
+  --glass:rgba(28,30,42,.52); --glass2:rgba(40,42,60,.42); --glass3:rgba(255,255,255,.055);
+  --stroke:rgba(255,255,255,.13); --stroke2:rgba(255,255,255,.07);
+  --txt:#f2f3f7; --txt2:rgba(235,238,248,.62); --txt3:rgba(235,238,248,.38);
+  --hl:rgba(255,255,255,.09); --shadow:0 18px 50px rgba(0,0,0,.5);
+  --grid:rgba(255,255,255,.06);
+}
+[data-theme="light"]{
+  --bg0:#dfe4ef;
+  --glass:rgba(255,255,255,.55); --glass2:rgba(255,255,255,.42); --glass3:rgba(255,255,255,.5);
+  --stroke:rgba(255,255,255,.75); --stroke2:rgba(20,30,60,.08);
+  --txt:#151824; --txt2:rgba(21,24,36,.6); --txt3:rgba(21,24,36,.38);
+  --hl:rgba(255,255,255,.65); --shadow:0 18px 50px rgba(30,40,80,.22);
+  --grid:rgba(20,30,60,.08);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);background:var(--bg0);color:var(--txt);overflow:hidden;font-size:13px;-webkit-font-smoothing:antialiased}
+/* ---- animated liquid background ---- */
+.bg{position:fixed;inset:0;z-index:0;overflow:hidden;filter:saturate(1.15)}
+.blob{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55;animation:drift 26s ease-in-out infinite alternate}
+[data-theme="light"] .blob{opacity:.5}
+.b1{width:55vw;height:55vw;left:-12vw;top:-18vh;background:radial-gradient(circle,#3a2f8f,#1b1650 70%)}
+[data-theme="light"] .b1{background:radial-gradient(circle,#9db4ff,#c9d6ff 70%)}
+.b2{width:44vw;height:44vw;right:-10vw;top:6vh;background:radial-gradient(circle,#0a5b8f,#0b2a4a 70%);animation-delay:-8s}
+[data-theme="light"] .b2{background:radial-gradient(circle,#a0e6ff,#d2f1ff 70%)}
+.b3{width:40vw;height:40vw;left:22vw;bottom:-18vh;background:radial-gradient(circle,#7a2a68,#2e1030 70%);animation-delay:-16s}
+[data-theme="light"] .b3{background:radial-gradient(circle,#ffc4e2,#ffe3f2 70%)}
+.b4{width:26vw;height:26vw;right:16vw;bottom:2vh;background:radial-gradient(circle,#0a7a5f,#06301f 70%);animation-delay:-4s}
+[data-theme="light"] .b4{background:radial-gradient(circle,#b2f0d4,#ddfff0 70%)}
+@keyframes drift{from{transform:translate(0,0) scale(1)}50%{transform:translate(5vw,-4vh) scale(1.12)}to{transform:translate(-4vw,4vh) scale(.95)}}
+/* ---- window ---- */
+.window{position:relative;z-index:1;display:flex;flex-direction:column;height:100vh}
+.titlebar{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--glass);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);border-bottom:1px solid var(--stroke2);flex:0 0 auto}
+.lights{display:flex;gap:8px;margin-right:2px}
+.light{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 2px rgba(0,0,0,.25)}
+.light.r{background:#ff5f57}.light.y{background:#febc2e}.light.g{background:#28c840}
+.appname{font-weight:700;font-size:14px;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+.appname .logo{width:20px;height:20px;border-radius:6px;background:linear-gradient(135deg,#0a84ff,#bf5af2);display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800}
+.tb-spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;background:var(--glass3);border:1px solid var(--stroke2);color:var(--txt2);font-size:12px;cursor:pointer;user-select:none;transition:.15s}
+.pill:hover{background:var(--hl);color:var(--txt)}
+.pill.active{background:var(--info);color:#fff;border-color:transparent}
+.pill .dot{width:7px;height:7px;border-radius:50%}
+.seg{display:flex;background:var(--glass3);border:1px solid var(--stroke2);border-radius:999px;padding:3px;gap:2px}
+.seg .pill{border:none;background:transparent;padding:4px 11px}
+.seg .pill.active{background:var(--info);color:#fff}
+/* ---- shell ---- */
+.shell{display:flex;flex:1;min-height:0}
+.sidebar{width:76px;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 10px;background:var(--glass2);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);border-right:1px solid var(--stroke2)}
+.navbtn{position:relative;width:52px;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:14px;color:var(--txt3);cursor:pointer;transition:.18s;border:1px solid transparent}
+.navbtn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.navbtn span{font-size:8.5px;font-weight:600;letter-spacing:.2px}
+.navbtn:hover{color:var(--txt);background:var(--hl)}
+.navbtn.active{color:#fff;background:linear-gradient(135deg,rgba(10,132,255,.85),rgba(191,90,242,.7));border-color:var(--stroke);box-shadow:0 6px 18px rgba(10,132,255,.35)}
+.navbadge{position:absolute;top:3px;right:5px;min-width:15px;height:15px;border-radius:8px;background:var(--crit);color:#fff;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 3px;box-shadow:0 2px 6px rgba(255,69,58,.5)}
+main{flex:1;min-width:0;overflow-y:auto;padding:18px 20px 28px;scroll-behavior:smooth}
+main::-webkit-scrollbar{width:9px}
+main::-webkit-scrollbar-thumb{background:var(--stroke);border-radius:5px}
+/* ---- glass cards ---- */
+.card{background:var(--glass);backdrop-filter:blur(28px) saturate(180%);-webkit-backdrop-filter:blur(28px) saturate(180%);border:1px solid var(--stroke);border-radius:var(--r-lg);box-shadow:var(--shadow);position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(160deg,rgba(255,255,255,.14),transparent 38%)}
+[data-theme="light"] .card::before{background:linear-gradient(160deg,rgba(255,255,255,.8),transparent 45%)}
+.card-h{display:flex;align-items:center;gap:8px;padding:13px 16px 8px;font-weight:600;font-size:12.5px;color:var(--txt2);letter-spacing:.2px}
+.card-h .grow{flex:1}
+.card-b{padding:4px 12px 12px}
+.pagehead{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.pagehead h1{font-size:21px;font-weight:800;letter-spacing:-.3px}
+.pagehead .sub{color:var(--txt2);font-size:12px}
+.grid{display:grid;gap:14px}
+/* KPI */
+.kpi{padding:14px 18px;display:flex;flex-direction:column;gap:4px}
+.kpi .label{font-size:11px;font-weight:600;color:var(--txt2);text-transform:uppercase;letter-spacing:.6px}
+.kpi .val{font-size:26px;font-weight:800;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.kpi .delta{font-size:11px;font-weight:600}
+.kpi canvas{position:absolute;right:0;bottom:0;left:0;height:38px;opacity:.8}
+/* tables */
+table.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{text-align:left;padding:8px 12px;color:var(--txt3);font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;font-weight:700;border-bottom:1px solid var(--stroke2)}
+.tbl td{padding:8px 12px;border-bottom:1px solid var(--stroke2);vertical-align:middle}
+.tbl tr:last-child td{border-bottom:none}
+.tbl tbody tr{cursor:pointer;transition:.12s}
+.tbl tbody tr:hover{background:var(--hl)}
+.mono{font-family:var(--mono);font-size:11.5px}
+.num{font-variant-numeric:tabular-nums}
+/* badges */
+.badge{display:inline-flex;align-items:center;gap:5px;padding:2.5px 9px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.3px}
+.badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.b-ok{background:rgba(48,209,88,.16);color:var(--ok)}
+.b-warn{background:rgba(255,214,10,.16);color:#e8b800}
+[data-theme="dark"] .b-warn{color:var(--warn)}
+.b-crit{background:rgba(255,69,58,.16);color:var(--crit)}
+.b-info{background:rgba(10,132,255,.15);color:var(--info)}
+.b-muted{background:var(--glass3);color:var(--txt3)}
+.sev-DEBUG{color:var(--txt3)}.sev-INFO{color:var(--info)}.sev-WARN{color:#e8b800}[data-theme="dark"] .sev-WARN{color:var(--warn)}.sev-ERROR{color:var(--crit)}.sev-FATAL{color:var(--pink)}
+/* buttons / inputs */
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:12px;border:1px solid var(--stroke);background:var(--glass3);color:var(--txt);font-family:var(--font);font-size:12.5px;font-weight:600;cursor:pointer;transition:.15s;backdrop-filter:blur(10px)}
+.btn:hover{background:var(--hl)}
+.btn.primary{background:linear-gradient(135deg,#0a84ff,#5e5ce6);color:#fff;border-color:transparent;box-shadow:0 6px 16px rgba(10,132,255,.35)}
+.btn.danger{background:linear-gradient(135deg,#ff453a,#ff375f);color:#fff;border-color:transparent}
+.btn.sm{padding:4px 10px;font-size:11.5px;border-radius:9px}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--txt2)}
+.btn.ghost:hover{background:var(--hl);color:var(--txt)}
+input.inp,select.inp{padding:7px 12px;border-radius:11px;border:1px solid var(--stroke);background:var(--glass3);color:var(--txt);font-family:var(--font);font-size:12.5px;outline:none;transition:.15s;backdrop-filter:blur(10px)}
+input.inp:focus,select.inp:focus{border-color:var(--info);box-shadow:0 0 0 3px rgba(10,132,255,.22)}
+select.inp option{background:#1c1e2a;color:#eee}
+[data-theme="light"] select.inp option{background:#fff;color:#151824}
+input.inp::placeholder{color:var(--txt3)}
+label.fld{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:600;color:var(--txt2)}
+/* toggle */
+.tgl{position:relative;width:36px;height:21px;border-radius:12px;background:var(--glass3);border:1px solid var(--stroke);cursor:pointer;transition:.2s;flex:0 0 auto}
+.tgl::after{content:"";position:absolute;top:1.5px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3);transition:.2s}
+.tgl.on{background:var(--ok);border-color:transparent}
+.tgl.on::after{left:16px}
+/* charts */
+.chartwrap{position:relative;width:100%}
+.chartwrap canvas{width:100%;display:block}
+.charttip{position:fixed;z-index:90;pointer-events:none;background:rgba(15,17,28,.92);backdrop-filter:blur(14px);border:1px solid var(--stroke);border-radius:11px;padding:8px 11px;font-size:11px;color:#eef;display:none;box-shadow:0 10px 30px rgba(0,0,0,.5);min-width:130px}
+.charttip .t{color:rgba(230,235,255,.55);margin-bottom:4px;font-size:10px}
+.charttip .row{display:flex;align-items:center;gap:6px;margin-top:2px}
+.charttip .sw{width:8px;height:8px;border-radius:3px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;padding:2px 6px 6px;font-size:10.5px;color:var(--txt2)}
+.legend .li{display:flex;align-items:center;gap:5px}
+.legend .sw{width:9px;height:9px;border-radius:3px}
+/* modal */
+.modal-ov{position:fixed;inset:0;z-index:100;background:rgba(8,9,16,.45);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;animation:fadein .18s}
+[data-theme="light"] .modal-ov{background:rgba(120,130,160,.3)}
+.modal{width:min(860px,92vw);max-height:88vh;overflow-y:auto;background:var(--glass);backdrop-filter:blur(40px) saturate(190%);-webkit-backdrop-filter:blur(40px) saturate(190%);border:1px solid var(--stroke);border-radius:24px;box-shadow:0 30px 90px rgba(0,0,0,.55);animation:pop .22s cubic-bezier(.2,1.4,.4,1)}
+.modal.narrow{width:min(520px,92vw)}
+.modal-h{display:flex;align-items:center;gap:10px;padding:18px 22px 10px;font-size:16px;font-weight:800}
+.modal-b{padding:8px 22px 22px}
+@keyframes pop{from{transform:scale(.94);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.xbtn{margin-left:auto;width:26px;height:26px;border-radius:50%;border:none;background:var(--glass3);color:var(--txt2);cursor:pointer;font-size:13px;display:flex;align-items:center;justify-content:center}
+.xbtn:hover{background:var(--crit);color:#fff}
+/* toasts */
+#toasts{position:fixed;right:18px;bottom:18px;z-index:200;display:flex;flex-direction:column;gap:10px;width:340px}
+.toast{background:var(--glass);backdrop-filter:blur(30px) saturate(180%);border:1px solid var(--stroke);border-left:4px solid var(--info);border-radius:16px;padding:12px 14px;box-shadow:0 16px 44px rgba(0,0,0,.45);animation:slidein .28s cubic-bezier(.2,1.2,.4,1);font-size:12px}
+.toast.crit{border-left-color:var(--crit)}.toast.warn{border-left-color:var(--warn)}.toast.ok{border-left-color:var(--ok)}
+.toast .tt{font-weight:700;margin-bottom:2px;display:flex;align-items:center;gap:6px}
+.toast .tm{color:var(--txt2)}
+@keyframes slidein{from{transform:translateX(110%);opacity:0}to{transform:none;opacity:1}}
+.toast.out{transition:.3s;transform:translateX(120%);opacity:0}
+/* logs */
+.logrow{display:grid;grid-template-columns:118px 62px 118px 1fr;gap:10px;padding:5px 12px;font-family:var(--mono);font-size:11px;border-bottom:1px solid var(--stroke2);cursor:pointer;align-items:baseline}
+.logrow:hover{background:var(--hl)}
+.logrow .svc{color:var(--teal);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logrow .msg{color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.logrow .ts{color:var(--txt3)}
+/* service map */
+.mapwrap{position:relative}
+.mapwrap svg{width:100%;display:block}
+.node-g{cursor:pointer}
+.node-g text{font-family:var(--font);font-size:10.5px;font-weight:600;fill:var(--txt2)}
+.node-g:hover text{fill:var(--txt)}
+.edgeflow{stroke-dasharray:6 10;animation:flow 1.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-16}}
+/* trace waterfall */
+.span-row{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:11px;cursor:pointer;border-radius:7px}
+.span-row:hover{background:var(--hl)}
+.span-label{width:250px;flex:0 0 auto;display:flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--mono);font-size:10.5px}
+.span-track{flex:1;position:relative;height:16px}
+.span-bar{position:absolute;top:2px;height:12px;border-radius:6px;min-width:3px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+/* dashboard grid */
+.dashgrid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.dpanel{position:relative}
+.dpanel.dragging{opacity:.4}
+.dpanel .card-h{cursor:grab}
+.dpanel .tools{display:none;gap:2px}
+.dpanel:hover .tools{display:flex}
+.sizew-4{grid-column:span 4}.sizew-6{grid-column:span 6}.sizew-8{grid-column:span 8}.sizew-12{grid-column:span 12}.sizew-3{grid-column:span 3}
+/* misc */
+.row{display:flex;align-items:center;gap:10px}
+.wrap{flex-wrap:wrap}
+.grow{flex:1}
+.muted{color:var(--txt2)}.dim{color:var(--txt3)}
+.hbar{height:7px;border-radius:4px;background:var(--glass3);overflow:hidden}
+.hbar>div{height:100%;border-radius:4px}
+.empty{padding:34px;text-align:center;color:var(--txt3);font-size:12.5px}
+.statuspill{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:var(--txt2)}
+.statuspill .dot{width:8px;height:8px;border-radius:50%;box-shadow:0 0 8px currentColor}
+a{color:var(--info);text-decoration:none}
+.kbd{font-family:var(--mono);font-size:10px;background:var(--glass3);border:1px solid var(--stroke);border-radius:5px;padding:1px 5px}
+@media(max-width:1100px){.sizew-4,.sizew-3{grid-column:span 6}}
+</style>
+</head>
+<body data-theme="dark">
+<div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div></div>
+<div class="window">
+  <div class="titlebar">
+    <div class="lights"><div class="light r"></div><div class="light y"></div><div class="light g"></div></div>
+    <div class="appname"><span class="logo">◎</span>Aurora <span style="font-weight:400;color:var(--txt2)">Observability Cloud</span></div>
+    <div class="tb-spacer"></div>
+    <div class="statuspill" id="dsPill"><span class="dot" style="color:var(--warn);background:var(--warn)"></span><span id="dsPillTxt">detecting…</span></div>
+    <div class="seg" id="rangeSeg"></div>
+    <div class="pill" id="pauseBtn" title="Pause live updates">⏸ Pause</div>
+    <div class="pill" id="themeBtn" title="Toggle theme">☾</div>
+  </div>
+  <div class="shell">
+    <nav class="sidebar" id="sidebar"></nav>
+    <main id="main"></main>
+  </div>
+</div>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<div class="charttip" id="charttip"></div>
+<script>
+/* ================= Aurora Observability — core ================= */
+"use strict";
+const $=(s,el=document)=>el.querySelector(s), $$=(s,el=document)=>[...el.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const uid=()=>Math.random().toString(16).slice(2,10)+Math.random().toString(16).slice(2,10);
+const fmtNum=n=>n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"k":n>=100?Math.round(n):n>=10?n.toFixed(1):n.toFixed(2);
+const fmtDur=ms=>ms>=1000?(ms/1000).toFixed(2)+"s":ms>=1?Math.round(ms)+"ms":(ms*1000).toFixed(0)+"µs";
+const fmtPct=v=>(v*100).toFixed(v*100>=10?0:v*100>=1?1:2)+"%";
+const fmtTime=t=>new Date(t).toLocaleTimeString([], {hour12:false});
+const fmtClock=t=>{const d=new Date(t);return d.toLocaleTimeString([],{hour12:false})+"."+String(d.getMilliseconds()).padStart(3,"0")};
+const timeAgo=t=>{const s=(Date.now()-t)/1000;return s<5?"just now":s<60?Math.floor(s)+"s ago":s<3600?Math.floor(s/60)+"m ago":Math.floor(s/3600)+"h ago"};
+const store={
+  get(k,d){try{const v=localStorage.getItem("aurora."+k);return v?JSON.parse(v):d}catch(e){return d}},
+  set(k,v){try{localStorage.setItem("aurora."+k,JSON.stringify(v))}catch(e){}}
+};
+/* ---------------- service topology (OTel Demo / Astronomy Shop) ---------------- */
+const SERVICES=[
+ {name:"load-generator",lang:"python",type:"loadgen",base:{rps:0,lat:0,err:0},deps:["frontend-proxy"],ops:["browse","checkout-flow"]},
+ {name:"frontend-proxy",lang:"envoy",type:"proxy",base:{rps:46,lat:12,err:.002},deps:["frontend"],ops:["ingress"]},
+ {name:"frontend",lang:"javascript",type:"web",base:{rps:44,lat:120,err:.006},deps:["product-catalog","cart","currency","recommendation","ad","checkout","shipping"],ops:["GET /api/products","GET /api/cart","POST /api/cart","GET /api/recommendations","GET /api/data","POST /api/checkout","GET /api/shipping"]},
+ {name:"product-catalog",lang:"go",type:"svc",base:{rps:58,lat:9,err:.003},deps:["flagd"],ops:["oteldemo.ProductCatalogService/ListProducts","oteldemo.ProductCatalogService/GetProduct"]},
+ {name:"cart",lang:"dotnet",type:"svc",base:{rps:22,lat:14,err:.004},deps:["valkey-cart","flagd"],ops:["oteldemo.CartService/GetCart","oteldemo.CartService/AddItem","oteldemo.CartService/EmptyCart"]},
+ {name:"currency",lang:"cpp",type:"svc",base:{rps:65,lat:3,err:.001},deps:[],ops:["CurrencyService/Convert","CurrencyService/GetSupportedCurrencies"]},
+ {name:"recommendation",lang:"python",type:"svc",base:{rps:16,lat:34,err:.005},deps:["product-catalog","flagd"],ops:["RecommendationService/ListRecommendations"]},
+ {name:"ad",lang:"java",type:"svc",base:{rps:18,lat:8,err:.004},deps:["flagd"],ops:["oteldemo.AdService/GetAds"]},
+ {name:"checkout",lang:"go",type:"svc",base:{rps:4.2,lat:210,err:.008},deps:["cart","product-catalog","currency","payment","shipping","email","kafka"],ops:["oteldemo.CheckoutService/PlaceOrder"]},
+ {name:"payment",lang:"javascript",type:"svc",base:{rps:4.1,lat:42,err:.006},deps:["flagd"],ops:["oteldemo.PaymentService/Charge"]},
+ {name:"shipping",lang:"rust",type:"svc",base:{rps:6.5,lat:19,err:.003},deps:["quote"],ops:["oteldemo.ShippingService/GetQuote","oteldemo.ShippingService/ShipOrder"]},
+ {name:"quote",lang:"php",type:"svc",base:{rps:6.4,lat:28,err:.004},deps:[],ops:["/getquote"]},
+ {name:"email",lang:"ruby",type:"svc",base:{rps:4,lat:55,err:.007},deps:[],ops:["POST /send_order_confirmation"]},
+ {name:"kafka",lang:"kafka",type:"queue",base:{rps:8.3,lat:5,err:.001},deps:[],ops:["orders publish","orders consume"]},
+ {name:"fraud-detection",lang:"kotlin",type:"svc",base:{rps:4.1,lat:31,err:.002},deps:["kafka","flagd"],ops:["orders process"]},
+ {name:"accounting",lang:"dotnet",type:"svc",base:{rps:4.1,lat:17,err:.002},deps:["kafka","postgresql"],ops:["orders consume"]},
+ {name:"postgresql",lang:"sql",type:"db",base:{rps:9,lat:4,err:.001},deps:[],ops:["INSERT orders","SELECT orders"]},
+ {name:"valkey-cart",lang:"redis",type:"db",base:{rps:24,lat:1.2,err:.0005},deps:[],ops:["HGET cart","HSET cart"]},
+ {name:"flagd",lang:"go",type:"cfg",base:{rps:30,lat:2,err:.0005},deps:[],ops:["flagd.evaluation/ResolveBoolean"]},
+];
+const SVC=Object.fromEntries(SERVICES.map(s=>[s.name,s]));
+const SVC_COLORS={};
+{const palette=["#0a84ff","#bf5af2","#64d2ff","#30d158","#ff9f0a","#ff375f","#ffd60a","#5e5ce6","#ff6482","#63e6e2","#ac8e68","#32ade6","#a2845e","#8fd158","#e6a3ff","#7ee0ff","#ffb340","#6ee7b7","#c9c9ff"];SERVICES.forEach((s,i)=>SVC_COLORS[s.name]=palette[i%palette.length]);}
+const METRICS=["rps","err","p50","p90","p99","cpu","mem"];
+const METRIC_META={
+  rps:{label:"Request rate",unit:"req/s",fmt:v=>fmtNum(v)+"/s"},
+  err:{label:"Error rate",unit:"%",fmt:v=>fmtPct(v)},
+  p50:{label:"Latency p50",unit:"ms",fmt:v=>fmtDur(v)},
+  p90:{label:"Latency p90",unit:"ms",fmt:v=>fmtDur(v)},
+  p99:{label:"Latency p99",unit:"ms",fmt:v=>fmtDur(v)},
+  cpu:{label:"CPU utilization",unit:"%",fmt:v=>v.toFixed(1)+"%"},
+  mem:{label:"Memory utilization",unit:"%",fmt:v=>v.toFixed(1)+"%"},
+};
+/* ---------------- simulator ---------------- */
+const Sim={
+  buf:{}, walk:{}, traces:[], logs:[], incidents:[], tickN:0,
+  HIST_MS:4.3*3600e3, STEP:10e3,
+  init(){
+    const now=Date.now();
+    SERVICES.forEach(s=>{
+      this.buf[s.name]={}; METRICS.forEach(m=>this.buf[s.name][m]=[]);
+      this.walk[s.name]={rps:1,lat:1,err:1,cpu:rnd(18,45),mem:rnd(30,62)};
+    });
+    // seed a couple of historical incidents for interesting charts
+    this.incidents.push({id:uid(),type:"latency",service:"checkout",mag:3.2,start:now-95*60e3,end:now-81*60e3,note:"Deploy v1.14.2 rollback"});
+    this.incidents.push({id:uid(),type:"errors",service:"payment",mag:14,start:now-38*60e3,end:now-29*60e3,note:"Upstream card processor timeouts"});
+    // backfill history
+    for(let t=now-this.HIST_MS;t<=now;t+=this.STEP)this.step(t,true);
+    // seed traces & logs across recent window
+    for(let i=0;i<140;i++){const t=now-rnd(0,30*60e3);this.genTraces(t,1)}
+    for(let i=0;i<400;i++){const t=now-rnd(0,20*60e3);this.genLogs(t,1)}
+    this.traces.sort((a,b)=>a.start-b.start);this.logs.sort((a,b)=>a.t-b.t);
+  },
+  activeIncidents(t){return this.incidents.filter(i=>t>=i.start&&t<(i.end||Infinity))},
+  /* how much service s is affected by incident i (direct=1, callers get bleed-through) */
+  impact(i,svc){
+    if(i.service===svc)return 1;
+    const callers=SERVICES.filter(s=>s.deps.includes(i.service)).map(s=>s.name);
+    if(callers.includes(svc))return .45;
+    const callers2=SERVICES.filter(s=>s.deps.some(d=>callers.includes(d))).map(s=>s.name);
+    return callers2.includes(svc)?.18:0;
+  },
+  factors(svc,t){
+    let lat=1,err=1,rps=1;
+    for(const inc of this.activeIncidents(t)){
+      const k=this.impact(inc,svc); if(!k)continue;
+      const ramp=clamp((t-inc.start)/60e3,0,1);
+      if(inc.type==="latency")lat+= (inc.mag-1)*k*ramp;
+      if(inc.type==="errors"){err+= (inc.mag-1)*k*ramp; lat+=0.6*k*ramp}
+      if(inc.type==="outage"){err+= 60*k*ramp; rps-= .55*k*ramp; lat+=2.5*k*ramp}
+      if(inc.type==="traffic")rps+= (inc.mag-1)*k*ramp;
+    }
+    return {lat,err:Math.min(err,120),rps:Math.max(rps,.05)};
+  },
+  step(t,backfill){
+    this.tickN++;
+    SERVICES.forEach(s=>{
+      const w=this.walk[s.name];
+      w.rps=clamp(w.rps+rnd(-.05,.05),.72,1.35);
+      w.lat=clamp(w.lat+rnd(-.04,.04),.78,1.4);
+      w.err=clamp(w.err+rnd(-.12,.12),.4,2.4);
+      w.cpu=clamp(w.cpu+rnd(-1.6,1.6),6,97);
+      w.mem=clamp(w.mem+rnd(-.5,.55),18,96);
+      const f=this.factors(s.name,t);
+      const wave=1+.13*Math.sin(t/730e3+s.name.length)+.06*Math.sin(t/211e3);
+      const rps=s.base.rps*w.rps*wave*f.rps*(s.base.rps?1:0);
+      const err=clamp(s.base.err*w.err*f.err+ (f.err>3?.004:0),0,.98);
+      const lat=s.base.lat*w.lat*f.lat;
+      const cpu=clamp(w.cpu*(1+(f.lat-1)*.35),2,99);
+      const mem=clamp(w.mem*(1+(f.err>2?.06:0)),5,99);
+      const push=(m,v)=>{const b=this.buf[s.name][m];b.push({t,v});if(b.length>2200||b[0].t<t-this.HIST_MS-60e3)b.shift()};
+      push("rps",rps);push("err",err);
+      push("p50",lat*rnd(.92,1.04));push("p90",lat*rnd(1.8,2.3));push("p99",lat*rnd(3.4,4.6));
+      push("cpu",cpu);push("mem",mem);
+    });
+    if(!backfill){
+      this.genTraces(t,rnd(1,3)|0||1);
+      this.genLogs(t,1);
+      this.maybeRandomIncident(t);
+    }
+  },
+  maybeRandomIncident(t){
+    if(!state.autoIncidents)return;
+    const active=this.activeIncidents(t).length;
+    if(active===0&&Math.random()<.006){
+      const svc=pick(["payment","product-catalog","cart","recommendation","checkout","currency","ad"]);
+      const type=pick(["latency","errors","latency","traffic"]);
+      const inc={id:uid(),type,service:svc,mag:type==="traffic"?rnd(2.2,3.4):type==="latency"?rnd(2.6,4.5):rnd(8,26),start:t,end:t+rnd(3,9)*60e3,note:"auto-injected anomaly"};
+      this.incidents.push(inc);
+      toast("warn","Chaos engine",`Injected ${type} anomaly on ${svc} (~${Math.round((inc.end-t)/60e3)}m)`);
+    }
+  },
+  inject(type,service,minutes=6,mag){
+    const t=Date.now();
+    this.incidents.push({id:uid(),type,service,mag:mag??(type==="latency"?3.6:type==="errors"?18:type==="traffic"?2.8:1),start:t,end:t+minutes*60e3,note:"manually injected"});
+  },
+  clearIncidents(){const t=Date.now();this.incidents.forEach(i=>{if(!i.end||i.end>t)i.end=t})},
+  series(svc,metric,from,to){const b=(this.buf[svc]||{})[metric]||[];return b.filter(p=>p.t>=from&&p.t<=to)},
+  latest(svc,metric){const b=(this.buf[svc]||{})[metric]||[];return b.length?b[b.length-1].v:0},
+  agg(svc,metric,from,to,fn="avg"){const pts=this.series(svc,metric,from,to);if(!pts.length)return 0;
+    if(fn==="max")return Math.max(...pts.map(p=>p.v));
+    if(fn==="min")return Math.min(...pts.map(p=>p.v));
+    if(fn==="sum")return pts.reduce((a,p)=>a+p.v,0);
+    if(fn==="last")return pts[pts.length-1].v;
+    return pts.reduce((a,p)=>a+p.v,0)/pts.length},
+  health(svc){
+    const err=this.latest(svc,"err"),p99=this.latest(svc,"p99"),base=SVC[svc].base;
+    if(err>Math.max(.05,base.err*8)||p99>base.lat*4.6*2.6)return "crit";
+    if(err>Math.max(.02,base.err*3.5)||p99>base.lat*4.6*1.6)return "warn";
+    return "ok";
+  },
+  /* -------- traces -------- */
+  CALL_PROB:{frontend:{"product-catalog":.85,cart:.6,currency:.7,recommendation:.45,ad:.4,checkout:.12,shipping:.25},
+    checkout:{cart:1,"product-catalog":1,currency:1,payment:1,shipping:1,email:.95,kafka:1},
+    cart:{"valkey-cart":.95,flagd:.4},recommendation:{"product-catalog":.95,flagd:.5},
+    "product-catalog":{flagd:.3},ad:{flagd:.5},payment:{flagd:.6},shipping:{quote:.9},
+    "fraud-detection":{flagd:.4},accounting:{postgresql:.9},"frontend-proxy":{frontend:1},"load-generator":{"frontend-proxy":1}},
+  buildSpan(svc,t0,depth,parent,spans,forceErr){
+    const s=SVC[svc];const f=this.factors(svc,t0);
+    const w=this.walk[svc];
+    let dur=Math.max(.4,s.base.lat*w.lat*f.lat*rnd(.55,1.9)*(Math.random()<.06?rnd(2.4,4.2):1));
+    const errRoll=forceErr&&depth>0?Math.random()<.5:Math.random()<clamp(s.base.err*w.err*f.err,0,.9);
+    const span={id:uid().slice(0,16),parent,svc,op:pick(s.ops),start:t0,dur,status:errRoll?"error":"ok",
+      attrs:{"service.name":svc,"telemetry.sdk.language":s.lang,"span.kind":depth===0?"server":"client","net.peer.name":svc+".otel-demo.svc"}};
+    if(errRoll)span.attrs["otel.status_description"]=pick(["upstream connect error","deadline exceeded","rpc error: code = Internal","connection reset by peer","card charge failed: rate limited"]);
+    spans.push(span);
+    const probs=this.CALL_PROB[svc]||{};let cursor=t0+dur*rnd(.06,.14);let childMax=t0+dur;
+    for(const dep in probs){
+      if(Math.random()<probs[dep]&&depth<6){
+        const child=this.buildSpan(dep,cursor,depth+1,span.id,spans,errRoll&&Math.random()<.6);
+        cursor=child.start+child.dur*rnd(.15,1.05);
+        childMax=Math.max(childMax,child.start+child.dur+rnd(.5,3));
+      }
+    }
+    if(childMax>t0+dur){span.dur=childMax-t0+rnd(1,6)}
+    if(errRoll&&span.parent===null)span.status="error";
+    return span;
+  },
+  genTraces(t,n){
+    for(let i=0;i<n;i++){
+      const entry=Math.random()<.86?"frontend-proxy":pick(["fraud-detection","accounting"]);
+      const spans=[];
+      const root=this.buildSpan(entry,t,0,null,spans,false);
+      const errors=spans.filter(s=>s.status==="error").length;
+      const tr={traceId:uid()+uid().slice(0,4),start:t,dur:root.dur,root:entry,
+        name:spans.length>1&&entry==="frontend-proxy"?(spans.find(s=>s.svc==="frontend")?.op||root.op):root.op,
+        spans,errors,svcs:[...new Set(spans.map(s=>s.svc))]};
+      this.traces.push(tr);
+      if(this.traces.length>420)this.traces.shift();
+      if(errors>0&&Math.random()<.8)this.emitLog(t,root.svc==="frontend-proxy"?"frontend":root.svc,"ERROR",
+        `request failed trace_id=${tr.traceId.slice(0,16)} status=500 ${pick(["upstream timeout","internal error","dependency failure"])}`,tr.traceId);
+    }
+  },
+  /* -------- logs -------- */
+  LOG_TPL:{
+    INFO:["handled {op} in {ms}ms status=200","cache hit for key product-{n}","published event to orders topic partition={p}","feature flag {flag} evaluated variant=on","GC pause {gc}ms heap={heap}MB","conversion USD→EUR rate=0.9{n2}","order {oid} confirmation email queued","gRPC {op} ok in {ms}ms","session {sid} started user-agent=Mozilla/5.0","quote computed items={items} cost=${cost}"],
+    DEBUG:["resolving flag {flag} for context {sid}","valkey HGETALL cart:{sid} fields={items}","span exported batch=512 queue=34%","retrying idempotent request attempt=2"],
+    WARN:["slow query {ms}ms threshold=100ms table=orders","retry budget 70% consumed for {op}","connection pool near limit 28/32","kafka consumer lag={lag} partition={p}","high GC pressure heap={heap}MB"],
+    ERROR:["rpc error: code = Unavailable desc = connection refused","charge failed: card processor 503","deadline exceeded after 3.0s calling {op}","failed to fetch product-{n}: context canceled","OOMKilled container restarted (exit 137)"],
+  },
+  FLAGS:["productCatalogFailure","cartFailure","adHighCpu","paymentFailure","kafkaQueueProblems","recommendationCacheFailure"],
+  fill(tpl){return tpl.replace(/\{(\w+)\}/g,(_,k)=>({op:pick(["GetCart","ListProducts","Charge","GetQuote","GetAds","Convert"]),ms:Math.round(rnd(2,180)),n:Math.floor(rnd(1,10))+"QT8MQ",n2:Math.floor(rnd(10,99)),p:Math.floor(rnd(0,6)),flag:pick(this.FLAGS),gc:Math.round(rnd(2,40)),heap:Math.round(rnd(120,900)),oid:uid().slice(0,8).toUpperCase(),sid:uid().slice(0,12),items:Math.floor(rnd(1,8)),cost:rnd(4,80).toFixed(2),lag:Math.floor(rnd(0,900))}[k]??k))},
+  emitLog(t,svc,sev,msg,traceId){
+    this.logs.push({id:uid(),t,svc,sev,msg,traceId:traceId||null});
+    if(this.logs.length>1600)this.logs.splice(0,this.logs.length-1600);
+  },
+  genLogs(t,scale){
+    SERVICES.forEach(s=>{
+      if(!s.base.rps)return;
+      const f=this.factors(s.name,t);
+      const n=Math.random()<clamp(s.base.rps/40,.08,.85)*scale?1+(Math.random()<.3?1:0):0;
+      for(let i=0;i<n;i++){
+        const errP=clamp(s.base.err*this.walk[s.name].err*f.err*6,0.01,.7);
+        const roll=Math.random();
+        const sev=roll<errP?"ERROR":roll<errP+.08?"WARN":roll<errP+.16?"DEBUG":"INFO";
+        this.emitLog(t+rnd(0,900),s.name,sev,this.fill(pick(this.LOG_TPL[sev])));
+      }
+    });
+  },
+  logsIn(from,to){return this.logs.filter(l=>l.t>=from&&l.t<=to)},
+};
+/* ---------------- global state ---------------- */
+const state={
+  page:"overview", rangeMs:3600e3, paused:false, theme:store.get("theme","dark"),
+  selectedService:null, liveTail:true, logQuery:"", logSevs:new Set(["INFO","WARN","ERROR","FATAL","DEBUG"]), logSvc:"",
+  apmSort:"p99", autoIncidents:true,
+  dataMode:"sim", live:{prom:store.get("promUrl","http://localhost:9090"),jaeger:store.get("jaegerUrl","http://localhost:16686"),promOk:false,jaegerOk:false},
+  detectors:store.get("detectors",null)||[
+    {id:uid(),name:"Checkout p99 latency",service:"checkout",metric:"p99",op:">",threshold:1600,windowS:120,agg:"avg",sev:"crit",enabled:true},
+    {id:uid(),name:"Payment error rate",service:"payment",metric:"err",op:">",threshold:.05,windowS:120,agg:"avg",sev:"crit",enabled:true},
+    {id:uid(),name:"Frontend error rate",service:"frontend",metric:"err",op:">",threshold:.04,windowS:180,agg:"avg",sev:"warn",enabled:true},
+    {id:uid(),name:"Catalog latency p90",service:"product-catalog",metric:"p90",op:">",threshold:60,windowS:120,agg:"avg",sev:"warn",enabled:true},
+    {id:uid(),name:"Ad service CPU",service:"ad",metric:"cpu",op:">",threshold:88,windowS:300,agg:"avg",sev:"warn",enabled:true},
+    {id:uid(),name:"Traffic surge (frontend)",service:"frontend",metric:"rps",op:">",threshold:95,windowS:120,agg:"avg",sev:"info",enabled:true},
+  ],
+  alerts:[], alertHistory:[],
+  dashPanels:store.get("dashPanels",null)||[
+    {id:uid(),title:"Frontend request rate",type:"line",service:"frontend",metric:"rps",w:6},
+    {id:uid(),title:"Checkout latency percentiles",type:"multi",service:"checkout",metric:"p99",w:6},
+    {id:uid(),title:"Error rate — payment",type:"area",service:"payment",metric:"err",w:4},
+    {id:uid(),title:"Cart p99",type:"line",service:"cart",metric:"p99",w:4},
+    {id:uid(),title:"Catalog RPS",type:"big",service:"product-catalog",metric:"rps",w:4},
+    {id:uid(),title:"Ad CPU",type:"gauge",service:"ad",metric:"cpu",w:4},
+    {id:uid(),title:"Kafka consumer throughput",type:"area",service:"kafka",metric:"rps",w:4},
+    {id:uid(),title:"Currency memory",type:"gauge",service:"currency",metric:"mem",w:4},
+  ],
+};
+/* ================= charts ================= */
+const tipEl=()=>$("#charttip");
+function drawChart(canvas,opts){
+  const dpr=window.devicePixelRatio||1;
+  const W=canvas.clientWidth||canvas.parentElement.clientWidth||300;
+  const H=opts.height||canvas.clientHeight||150;
+  canvas.style.height=H+"px";
+  canvas.width=W*dpr;canvas.height=H*dpr;
+  const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);
+  const css=getComputedStyle(document.body);
+  const gridC=css.getPropertyValue("--grid").trim()||"rgba(255,255,255,.06)";
+  const txtC=css.getPropertyValue("--txt3").trim()||"rgba(255,255,255,.4)";
+  const padL=opts.sparkline?0:44,padR=opts.sparkline?0:8,padT=opts.sparkline?2:10,padB=opts.sparkline?0:18;
+  const iw=W-padL-padR,ih=H-padT-padB;
+  const series=opts.series.filter(s=>s.points.length);
+  let t0=Infinity,t1=-Infinity,vmax=-Infinity,vmin=Infinity;
+  series.forEach(s=>s.points.forEach(p=>{t0=Math.min(t0,p.t);t1=Math.max(t1,p.t);vmax=Math.max(vmax,p.v);vmin=Math.min(vmin,p.v)}));
+  if(!series.length||t0===Infinity){ctx.fillStyle=txtC;ctx.font="11px "+css.getPropertyValue("--font");ctx.fillText("no data",W/2-18,H/2);return}
+  if(opts.threshold!=null)vmax=Math.max(vmax,opts.threshold*1.05);
+  if(opts.min0!==false)vmin=0;else{const pad=(vmax-vmin)*.1||1;vmin-=pad}
+  if(vmax<=vmin)vmax=vmin+1;
+  vmax*=1.08;
+  const X=t=>padL+(t-t0)/(t1-t0||1)*iw, Y=v=>padT+ih-(v-vmin)/(vmax-vmin)*ih;
+  // grid + axis labels
+  if(!opts.sparkline){
+    ctx.strokeStyle=gridC;ctx.lineWidth=1;ctx.font="9.5px "+css.getPropertyValue("--mono");ctx.fillStyle=txtC;
+    for(let i=0;i<=3;i++){const v=vmin+(vmax-vmin)*i/3,y=Y(v);
+      ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke();
+      ctx.fillText(opts.fmt?shortFmt(opts.fmt(v)):fmtNum(v),4,y+3);}
+    const nt=Math.min(5,Math.floor(iw/90));
+    for(let i=0;i<=nt;i++){const t=t0+(t1-t0)*i/nt;ctx.fillText(fmtTime(t).slice(0,5),X(t)-13,H-4)}
+  }
+  // threshold line
+  if(opts.threshold!=null){ctx.strokeStyle="rgba(255,69,58,.75)";ctx.setLineDash([5,4]);ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(padL,Y(opts.threshold));ctx.lineTo(W-padR,Y(opts.threshold));ctx.stroke();ctx.setLineDash([])}
+  // incident shading
+  if(opts.incidents){opts.incidents.forEach(inc=>{const a=Math.max(inc.start,t0),b=Math.min(inc.end||t1,t1);if(b<=a)return;
+    ctx.fillStyle="rgba(255,69,58,.07)";ctx.fillRect(X(a),padT,X(b)-X(a),ih)})}
+  series.forEach(s=>{
+    const pts=s.points;
+    ctx.beginPath();
+    pts.forEach((p,i)=>{const x=X(p.t),y=Y(p.v);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+    if(s.fill){const g=ctx.createLinearGradient(0,padT,0,padT+ih);
+      g.addColorStop(0,s.color+"55");g.addColorStop(1,s.color+"00");
+      ctx.save();ctx.lineTo(X(pts[pts.length-1].t),Y(vmin));ctx.lineTo(X(pts[0].t),Y(vmin));ctx.closePath();ctx.fillStyle=g;ctx.fill();ctx.restore();
+      ctx.beginPath();pts.forEach((p,i)=>{const x=X(p.t),y=Y(p.v);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});}
+    ctx.strokeStyle=s.color;ctx.lineWidth=opts.sparkline?1.4:1.8;ctx.lineJoin="round";ctx.stroke();
+    if(!opts.sparkline&&pts.length){const last=pts[pts.length-1];
+      ctx.beginPath();ctx.arc(X(last.t),Y(last.v),2.6,0,7);ctx.fillStyle=s.color;ctx.fill()}
+  });
+  canvas._chart={X,Y,t0,t1,series,fmt:opts.fmt,padL,padR,W,H};
+  if(!canvas._tipBound&&!opts.sparkline){
+    canvas._tipBound=true;
+    canvas.addEventListener("mousemove",e=>{
+      const c=canvas._chart;if(!c)return;
+      const r=canvas.getBoundingClientRect();const mx=e.clientX-r.left;
+      const t=c.t0+(mx-c.padL)/(c.W-c.padL-c.padR)*(c.t1-c.t0);
+      let html=`<div class="t">${fmtTime(t)}</div>`;
+      c.series.forEach(s=>{let best=null,bd=Infinity;s.points.forEach(p=>{const d=Math.abs(p.t-t);if(d<bd){bd=d;best=p}});
+        if(best)html+=`<div class="row"><span class="sw" style="background:${s.color}"></span>${esc(s.name)}: <b>${c.fmt?c.fmt(best.v):fmtNum(best.v)}</b></div>`});
+      const tip=tipEl();tip.innerHTML=html;tip.style.display="block";
+      tip.style.left=Math.min(e.clientX+14,innerWidth-190)+"px";tip.style.top=(e.clientY+14)+"px";
+    });
+    canvas.addEventListener("mouseleave",()=>tipEl().style.display="none");
+  }
+}
+function shortFmt(s){return String(s).replace("req/s","").trim()}
+function drawGauge(canvas,val,max,color,fmt){
+  const dpr=window.devicePixelRatio||1;const W=canvas.clientWidth||200,H=canvas.clientHeight||110;
+  canvas.width=W*dpr;canvas.height=H*dpr;const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);
+  const cx=W/2,cy=H-12,R=Math.min(W/2-14,H-26);
+  const css=getComputedStyle(document.body);
+  ctx.lineWidth=11;ctx.lineCap="round";
+  ctx.strokeStyle=css.getPropertyValue("--glass3").trim()||"rgba(255,255,255,.06)";
+  ctx.beginPath();ctx.arc(cx,cy,R,Math.PI,2*Math.PI);ctx.stroke();
+  const frac=clamp(val/max,0,1);
+  const g=ctx.createLinearGradient(cx-R,0,cx+R,0);g.addColorStop(0,color);g.addColorStop(1,frac>.85?"#ff453a":color);
+  ctx.strokeStyle=g;ctx.beginPath();ctx.arc(cx,cy,R,Math.PI,Math.PI*(1+frac));ctx.stroke();
+  ctx.fillStyle=css.getPropertyValue("--txt").trim();ctx.font="700 20px "+css.getPropertyValue("--font");
+  ctx.textAlign="center";ctx.fillText(fmt?fmt(val):Math.round(val),cx,cy-8);
+  ctx.font="10px "+css.getPropertyValue("--font");ctx.fillStyle=css.getPropertyValue("--txt3").trim();
+  ctx.fillText("of "+(fmt?fmt(max):max),cx,cy+8);
+}
+/* ================= service map ================= */
+function computeMapLayout(){
+  const depth={};const q=[["load-generator",0]];
+  while(q.length){const [n,d]=q.shift();
+    if(depth[n]!=null&&depth[n]>=d)continue;depth[n]=Math.max(depth[n]??0,d);
+    (SVC[n]?.deps||[]).forEach(c=>q.push([c,d+1]));}
+  SERVICES.forEach(s=>{if(depth[s.name]==null)depth[s.name]=4});
+  depth["kafka"]=Math.max(depth["kafka"]??0, 4);depth["fraud-detection"]=5;depth["accounting"]=5;depth["postgresql"]=6;depth["flagd"]=Math.max(depth["flagd"]??0,4);
+  const cols={};SERVICES.forEach(s=>{(cols[depth[s.name]]=cols[depth[s.name]]||[]).push(s.name)});
+  const colKeys=Object.keys(cols).map(Number).sort((a,b)=>a-b);
+  const W=1120,H=560,pos={};
+  colKeys.forEach((ck,i)=>{
+    const names=cols[ck];const x=70+(W-140)*(i/(Math.max(colKeys.length-1,1)));
+    names.forEach((n,j)=>{const y=52+(H-104)*((j+.5)/names.length);pos[n]={x,y}});
+  });
+  return {pos,W,H};
+}
+function renderServiceMap(container,compact){
+  const {pos,W,H}=computeMapLayout();
+  const hC={ok:"#30d158",warn:"#ffd60a",crit:"#ff453a"};
+  let edges="",nodes="";
+  SERVICES.forEach(s=>{
+    s.deps.forEach(d=>{
+      const a=pos[s.name],b=pos[d];if(!a||!b)return;
+      const mx=(a.x+b.x)/2;
+      const active=Sim.latest(s.name,"rps")>0.1;
+      const errEdge=Sim.health(d)==="crit";
+      edges+=`<path d="M${a.x+34},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x-34},${b.y}" fill="none" stroke="${errEdge?"rgba(255,69,58,.55)":"rgba(140,160,255,.28)"}" stroke-width="${errEdge?2.2:1.4}" class="${active?"edgeflow":""}"/>`;
+    });
+  });
+  SERVICES.forEach(s=>{
+    const p=pos[s.name];if(!p)return;
+    const h=Sim.health(s.name),rps=Sim.latest(s.name,"rps"),err=Sim.latest(s.name,"err");
+    const R=s.type==="db"||s.type==="queue"?20:24;
+    nodes+=`<g class="node-g" data-svc="${s.name}" transform="translate(${p.x},${p.y})">
+      <circle r="${R+5}" fill="none" stroke="${hC[h]}" stroke-width="2" opacity=".85">${h!=="ok"?`<animate attributeName="opacity" values=".85;.25;.85" dur="1.4s" repeatCount="indefinite"/>`:""}</circle>
+      <circle r="${R}" fill="${SVC_COLORS[s.name]}22" stroke="${SVC_COLORS[s.name]}" stroke-width="1.6"/>
+      <text text-anchor="middle" y="4" style="font-size:${R<24?"8.5px":"9.5px"};fill:${SVC_COLORS[s.name]};font-weight:700">${s.name.split("-")[0].slice(0,7)}</text>
+      <text text-anchor="middle" y="${R+18}">${s.name}</text>
+      <text text-anchor="middle" y="${R+30}" style="font-size:9px;fill:${err>.03?"#ff453a":"var(--txt3)"}">${fmtNum(rps)}/s · ${fmtPct(err)}</text>
+    </g>`;
+  });
+  container.innerHTML=`<svg viewBox="0 0 ${W} ${H}" ${compact?`style="max-height:${compact}px"`:""}>${edges}${nodes}</svg>`;
+  $$(".node-g",container).forEach(g=>g.onclick=()=>{state.selectedService=g.dataset.svc;go("apm")});
+}
+/* ================= trace waterfall ================= */
+function openTrace(traceId){
+  const tr=Sim.traces.find(t=>t.traceId===traceId);if(!tr)return;
+  const t0=Math.min(...tr.spans.map(s=>s.start)),t1=Math.max(...tr.spans.map(s=>s.start+s.dur));
+  const total=t1-t0||1;
+  const byParent={};tr.spans.forEach(s=>{(byParent[s.parent||"root"]=byParent[s.parent||"root"]||[]).push(s)});
+  let rows="";
+  const walk=(list,depth)=>{list.sort((a,b)=>a.start-b.start).forEach(sp=>{
+    const l=((sp.start-t0)/total*100).toFixed(2),w=Math.max(sp.dur/total*100,.5).toFixed(2);
+    rows+=`<div class="span-row" data-span="${sp.id}">
+      <div class="span-label" style="padding-left:${depth*14}px">
+        <span style="width:8px;height:8px;border-radius:3px;background:${SVC_COLORS[sp.svc]};flex:0 0 auto"></span>
+        <span style="color:${sp.status==="error"?"var(--crit)":"inherit"}">${esc(sp.svc)}</span><span class="dim">${esc(sp.op.split("/").pop())}</span>
+      </div>
+      <div class="span-track"><div class="span-bar" style="left:${l}%;width:${w}%;background:${sp.status==="error"?"linear-gradient(90deg,#ff453a,#ff375f)":SVC_COLORS[sp.svc]}"></div></div>
+      <div class="mono dim" style="width:64px;text-align:right;flex:0 0 auto">${fmtDur(sp.dur)}</div>
+    </div>`;
+    walk(byParent[sp.id]||[],depth+1);
+  })};
+  walk(byParent["root"]||[],0);
+  openModal(`<div class="modal-h">Trace <span class="mono" style="font-size:12px;color:var(--info)">${tr.traceId.slice(0,24)}</span>
+      ${tr.errors?`<span class="badge b-crit"><span class="dot"></span>${tr.errors} error span${tr.errors>1?"s":""}</span>`:`<span class="badge b-ok"><span class="dot"></span>OK</span>`}
+      <button class="xbtn" onclick="closeModal()">✕</button></div>
+    <div class="modal-b">
+      <div class="row wrap" style="margin-bottom:12px;color:var(--txt2);font-size:11.5px">
+        <span>⏱ ${fmtDur(tr.dur)}</span><span>·</span><span>${tr.spans.length} spans</span><span>·</span>
+        <span>${tr.svcs.length} services</span><span>·</span><span>${fmtClock(tr.start)}</span>
+      </div>
+      <div style="max-height:52vh;overflow-y:auto">${rows}</div>
+      <div id="spanDetail" style="margin-top:10px"></div>
+    </div>`);
+  $$("#modal-root .span-row").forEach(r=>r.onclick=()=>{
+    const sp=tr.spans.find(s=>s.id===r.dataset.span);if(!sp)return;
+    $("#spanDetail").innerHTML=`<div class="card" style="border-radius:14px"><div class="card-h">Span attributes — <span class="mono">${esc(sp.op)}</span></div>
+      <div class="card-b"><table class="tbl">${Object.entries({...sp.attrs,"span_id":sp.id,"duration":fmtDur(sp.dur),"status":sp.status}).map(([k,v])=>`<tr><td class="mono dim" style="width:220px">${esc(k)}</td><td class="mono">${esc(v)}</td></tr>`).join("")}</table></div></div>`;
+  });
+}
+/* ================= modal & toast helpers ================= */
+function openModal(html,narrow){$("#modal-root").innerHTML=`<div class="modal-ov" onclick="if(event.target===this)closeModal()"><div class="modal ${narrow?"narrow":""}">${html}</div></div>`}
+function closeModal(){$("#modal-root").innerHTML=""}
+function toast(kind,title,msg){
+  const el=document.createElement("div");el.className="toast "+kind;
+  el.innerHTML=`<div class="tt">${kind==="crit"?"🔴":kind==="warn"?"🟡":kind==="ok"?"🟢":"🔵"} ${esc(title)}</div><div class="tm">${esc(msg)}</div>`;
+  $("#toasts").appendChild(el);
+  setTimeout(()=>{el.classList.add("out");setTimeout(()=>el.remove(),350)},5200);
+}
+/* ================= navigation ================= */
+const ICONS={
+ overview:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>',
+ apm:'<svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 6-8 3 4"/></svg>',
+ map:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7.3 10.8L16.7 6.1M7.3 13.2l9.4 4.7"/></svg>',
+ dash:'<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 019 9H12z"/><path d="M21 12a9 9 0 11-9-9"/></svg>',
+ logs:'<svg viewBox="0 0 24 24"><path d="M4 6h16M4 10h16M4 14h10M4 18h7"/></svg>',
+ alerts:'<svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 016 6c0 5 2 6 2 6H4s2-1 2-6a6 6 0 016-6zM10 20a2.2 2.2 0 004 0"/></svg>',
+ settings:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 00-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 00-2-1.2L14 3h-4l-.4 2.6a7 7 0 00-2 1.2l-2.5-1-2 3.4 2 1.6A7 7 0 005 12a7 7 0 00.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 002 1.2L10 21h4l.4-2.6a7 7 0 002-1.2l2.5 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg>'};
+const NAV=[["overview","Overview"],["apm","APM"],["map","Svc Map"],["dash","Dashboards"],["logs","Logs"],["alerts","Alerts"],["settings","Settings"]];
+function buildSidebar(){
+  $("#sidebar").innerHTML=NAV.map(([id,label])=>`<div class="navbtn ${state.page===id?"active":""}" data-page="${id}">${ICONS[id]}<span>${label}</span>${id==="alerts"?'<span class="navbadge" id="alertBadge" style="display:none">0</span>':""}</div>`).join("");
+  $$("#sidebar .navbtn").forEach(b=>b.onclick=()=>go(b.dataset.page));
+  updateAlertBadge();
+}
+function updateAlertBadge(){
+  const n=state.alerts.length,el=$("#alertBadge");
+  if(el){el.style.display=n?"flex":"none";el.textContent=n}
+}
+function go(page){state.page=page;buildSidebar();render(true)}
+function range(){const to=Date.now();return {from:to-state.rangeMs,to}}
+/* ================= alert engine ================= */
+function evalDetectors(){
+  const now=Date.now();
+  state.detectors.forEach(d=>{
+    if(!d.enabled){resolveAlert(d,"disabled");return}
+    const v=Sim.agg(d.service,d.metric,now-d.windowS*1000,now,d.agg);
+    const breach=d.op===">"?v>d.threshold:v<d.threshold;
+    let al=state.alerts.find(a=>a.detId===d.id);
+    if(breach){
+      d._clear=0;
+      if(!al){
+        al={id:uid(),detId:d.id,name:d.name,service:d.service,metric:d.metric,sev:d.sev,start:now,value:v,threshold:d.threshold};
+        state.alerts.push(al);
+        state.alertHistory.unshift({...al,event:"triggered"});
+        toast(d.sev==="crit"?"crit":d.sev==="warn"?"warn":"info",`ALERT · ${d.name}`,
+          `${d.service} ${METRIC_META[d.metric].label} ${d.op} ${METRIC_META[d.metric].fmt(d.threshold)} (now ${METRIC_META[d.metric].fmt(v)})`);
+        updateAlertBadge();
+      } else al.value=v;
+    } else if(al){
+      d._clear=(d._clear||0)+1;
+      if(d._clear>=3)resolveAlert(d,"cleared");
+    }
+  });
+}
+function resolveAlert(d,why){
+  const i=state.alerts.findIndex(a=>a.detId===d.id);
+  if(i>=0){const al=state.alerts.splice(i,1)[0];
+    state.alertHistory.unshift({...al,event:"resolved",end:Date.now()});
+    if(why==="cleared")toast("ok","Resolved · "+al.name,`${al.service} back within threshold`);
+    updateAlertBadge();}
+}
+/* ================= pages ================= */
+const PAGES={};
+function render(full){const fn=PAGES[state.page];if(fn)fn(full)}
+function healthBadge(h){return `<span class="badge b-${h}"><span class="dot"></span>${h==="ok"?"Healthy":h==="warn"?"Degraded":"Critical"}</span>`}
+function kpiCard(label,val,deltaHtml,color,points,fmt){
+  return `<div class="card kpi" style="min-height:104px">
+    <div class="label">${label}</div><div class="val" style="color:${color||"var(--txt)"}">${val}</div>
+    <div class="delta">${deltaHtml||""}</div>
+    <canvas class="spark" data-pts="${points}" ></canvas></div>`;
+}
+/* ---------- OVERVIEW ---------- */
+PAGES.overview=function(){
+  const {from,to}=range();
+  const entry="frontend";
+  const totalRps=Sim.latest("frontend-proxy","rps");
+  const svcErrW=SERVICES.filter(s=>s.base.rps).map(s=>[Sim.latest(s.name,"err"),Sim.latest(s.name,"rps")]);
+  const totErr=svcErrW.reduce((a,[e,r])=>a+e*r,0)/Math.max(svcErrW.reduce((a,[,r])=>a+r,0),1);
+  const p99=Sim.latest(entry,"p99");
+  const crit=SERVICES.filter(s=>Sim.health(s.name)==="crit").length;
+  const warn=SERVICES.filter(s=>Sim.health(s.name)==="warn").length;
+  const errTop=SERVICES.filter(s=>s.base.rps).map(s=>({s:s.name,e:Sim.latest(s.name,"err")})).sort((a,b)=>b.e-a.e).slice(0,5);
+  const slowTraces=[...Sim.traces].filter(t=>t.start>from).sort((a,b)=>b.dur-a.dur).slice(0,7);
+  const logs=Sim.logs.slice(-11).reverse();
+  const incidents=Sim.activeIncidents(Date.now());
+  $("#main").innerHTML=`
+  <div class="pagehead"><h1>Single Pane of Glass</h1><span class="sub">Astronomy Shop · ${SERVICES.length} services · ${state.dataMode==="live"?"live OTel demo data":"simulated OTel demo telemetry"}</span>
+   <div class="grow"></div>${incidents.length?`<span class="badge b-crit"><span class="dot"></span>${incidents.length} active incident${incidents.length>1?"s":""}</span>`:'<span class="badge b-ok"><span class="dot"></span>All systems normal</span>'}</div>
+  <div class="grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px" id="kpis">
+    ${kpiCard("Ingress traffic",fmtNum(totalRps)+"<span style='font-size:13px;color:var(--txt2)'> req/s</span>","frontend-proxy ingress","var(--info)","frontend-proxy|rps")}
+    ${kpiCard("Error rate",fmtPct(totErr),"traffic-weighted, all services",totErr>.03?"var(--crit)":"var(--ok)","frontend|err")}
+    ${kpiCard("p99 latency",fmtDur(p99),"frontend service",p99>SVC[entry].base.lat*4.6*1.6?"var(--warn)":"var(--txt)","frontend|p99")}
+    ${kpiCard("Service health",`${SERVICES.length-crit-warn}<span style="font-size:13px;color:var(--txt2)">/${SERVICES.length} healthy</span>`,
+      crit?`<span style="color:var(--crit)">${crit} critical</span>${warn?` · <span style="color:#e8b800">${warn} degraded</span>`:""}`:warn?`<span style="color:#e8b800">${warn} degraded</span>`:"all clear",
+      crit?"var(--crit)":warn?"var(--warn)":"var(--ok)","checkout|err")}
+  </div>
+  <div class="grid" style="grid-template-columns:2fr 1fr;margin-bottom:14px">
+    <div class="card"><div class="card-h">Service map <span class="dim">· live topology</span><div class="grow"></div><button class="btn sm ghost" onclick="go('map')">Expand ↗</button></div>
+      <div class="card-b mapwrap" id="ovMap"></div></div>
+    <div class="card"><div class="card-h">Active alerts & incidents</div><div class="card-b" style="max-height:400px;overflow-y:auto">
+      ${state.alerts.length||incidents.length?"":'<div class="empty">😌 Nothing firing</div>'}
+      ${state.alerts.map(a=>`<div class="row" style="padding:8px 6px;border-bottom:1px solid var(--stroke2)">
+        <span class="badge b-${a.sev==="crit"?"crit":a.sev==="warn"?"warn":"info"}"><span class="dot"></span>${a.sev.toUpperCase()}</span>
+        <div class="grow"><div style="font-weight:600;font-size:12px">${esc(a.name)}</div>
+        <div class="dim" style="font-size:10.5px">${esc(a.service)} · ${METRIC_META[a.metric].fmt(a.value)} vs ${METRIC_META[a.metric].fmt(a.threshold)} · ${timeAgo(a.start)}</div></div></div>`).join("")}
+      ${incidents.map(i=>`<div class="row" style="padding:8px 6px;border-bottom:1px solid var(--stroke2)">
+        <span class="badge b-warn"><span class="dot"></span>INCIDENT</span>
+        <div class="grow"><div style="font-weight:600;font-size:12px">${esc(i.type)} on ${esc(i.service)}</div>
+        <div class="dim" style="font-size:10.5px">${esc(i.note||"")} · started ${timeAgo(i.start)}</div></div></div>`).join("")}
+    </div></div>
+  </div>
+  <div class="grid" style="grid-template-columns:1fr 1fr;margin-bottom:14px">
+    <div class="card"><div class="card-h">Golden signals — frontend</div><div class="card-b chartwrap"><canvas id="ovGold"></canvas>
+      <div class="legend"><span class="li"><span class="sw" style="background:#64d2ff"></span>p50</span><span class="li"><span class="sw" style="background:#0a84ff"></span>p90</span><span class="li"><span class="sw" style="background:#bf5af2"></span>p99</span></div></div></div>
+    <div class="card"><div class="card-h">Error rate — top services</div><div class="card-b chartwrap"><canvas id="ovErr"></canvas>
+      <div class="legend">${errTop.map(e=>`<span class="li"><span class="sw" style="background:${SVC_COLORS[e.s]}"></span>${e.s}</span>`).join("")}</div></div></div>
+  </div>
+  <div class="grid" style="grid-template-columns:1fr 1fr;margin-bottom:14px">
+    <div class="card"><div class="card-h">Service health <div class="grow"></div><button class="btn sm ghost" onclick="go('apm')">APM ↗</button></div>
+      <div class="card-b" style="max-height:330px;overflow-y:auto"><table class="tbl"><thead><tr><th>Service</th><th>Health</th><th class="num">Req/s</th><th class="num">Err</th><th class="num">p99</th></tr></thead><tbody>
+      ${SERVICES.filter(s=>s.base.rps).sort((a,b)=>({crit:0,warn:1,ok:2}[Sim.health(a.name)]-{crit:0,warn:1,ok:2}[Sim.health(b.name)])).map(s=>`<tr onclick="state.selectedService='${s.name}';go('apm')">
+        <td><span class="row"><span style="width:8px;height:8px;border-radius:3px;background:${SVC_COLORS[s.name]}"></span><b>${s.name}</b></span></td>
+        <td>${healthBadge(Sim.health(s.name))}</td>
+        <td class="num">${fmtNum(Sim.latest(s.name,"rps"))}</td>
+        <td class="num" style="color:${Sim.latest(s.name,"err")>.03?"var(--crit)":"inherit"}">${fmtPct(Sim.latest(s.name,"err"))}</td>
+        <td class="num">${fmtDur(Sim.latest(s.name,"p99"))}</td></tr>`).join("")}
+      </tbody></table></div></div>
+    <div class="card"><div class="card-h">Slowest traces <span class="dim">· ${state.rangeMs/60000}m window</span></div>
+      <div class="card-b" style="max-height:330px;overflow-y:auto"><table class="tbl"><thead><tr><th>Operation</th><th>Trace</th><th class="num">Duration</th><th class="num">Spans</th><th></th></tr></thead><tbody>
+      ${slowTraces.map(t=>`<tr onclick="openTrace('${t.traceId}')">
+        <td style="max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><b>${esc(t.name)}</b></td>
+        <td class="mono dim">${t.traceId.slice(0,12)}…</td>
+        <td class="num" style="color:${t.dur>800?"var(--warn)":"inherit"}"><b>${fmtDur(t.dur)}</b></td>
+        <td class="num">${t.spans.length}</td>
+        <td>${t.errors?'<span class="badge b-crit"><span class="dot"></span>ERR</span>':'<span class="badge b-ok"><span class="dot"></span>OK</span>'}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">no traces yet</td></tr>'}
+      </tbody></table></div></div>
+  </div>
+  <div class="card"><div class="card-h">Live log stream <div class="grow"></div><button class="btn sm ghost" onclick="go('logs')">Log Observer ↗</button></div>
+    <div class="card-b" style="padding:0 4px 8px">
+    ${logs.map(l=>`<div class="logrow" onclick="openLogDetail('${l.id}')"><span class="ts">${fmtClock(l.t)}</span><span class="sev-${l.sev}" style="font-weight:700">${l.sev}</span><span class="svc">${esc(l.svc)}</span><span class="msg">${esc(l.msg)}</span></div>`).join("")}
+    </div></div>`;
+  // charts
+  renderServiceMap($("#ovMap"),380);
+  const gold=["p50","p90","p99"].map((m,i)=>({name:m,color:["#64d2ff","#0a84ff","#bf5af2"][i],points:Sim.series("frontend",m,from,to),fill:m==="p99"}));
+  drawChart($("#ovGold"),{series:gold,height:170,fmt:v=>fmtDur(v),incidents:Sim.incidents});
+  drawChart($("#ovErr"),{series:errTop.map(e=>({name:e.s,color:SVC_COLORS[e.s],points:Sim.series(e.s,"err",from,to)})),height:170,fmt:v=>fmtPct(v),incidents:Sim.incidents});
+  $$("#kpis .spark").forEach(c=>{const [svc,m]=c.dataset.pts.split("|");
+    drawChart(c,{series:[{name:m,color:"rgba(150,170,255,.9)",points:Sim.series(svc,m,from,to),fill:true}],height:38,sparkline:true})});
+};
+/* ---------- APM ---------- */
+PAGES.apm=function(){
+  const {from,to}=range();
+  const sel=state.selectedService;
+  const rows=SERVICES.filter(s=>s.base.rps).map(s=>({name:s.name,lang:s.lang,h:Sim.health(s.name),rps:Sim.latest(s.name,"rps"),err:Sim.latest(s.name,"err"),p50:Sim.latest(s.name,"p50"),p99:Sim.latest(s.name,"p99")}))
+    .sort((a,b)=>state.apmSort==="name"?a.name.localeCompare(b.name):b[state.apmSort]-a[state.apmSort]);
+  $("#main").innerHTML=`
+  <div class="pagehead"><h1>APM</h1><span class="sub">RED metrics per service · click a row to drill down</span>
+    <div class="grow"></div>
+    <select class="inp" id="apmSort">${["p99","err","rps","name"].map(k=>`<option value="${k}" ${state.apmSort===k?"selected":""}>sort: ${k}</option>`).join("")}</select></div>
+  <div class="grid" style="grid-template-columns:${sel?"380px 1fr":"1fr"}">
+    <div class="card"><div class="card-b" style="padding-top:8px;max-height:calc(100vh - 170px);overflow-y:auto">
+      <table class="tbl"><thead><tr><th>Service</th><th class="num">Req/s</th><th class="num">Err</th><th class="num">p99</th></tr></thead><tbody>
+      ${rows.map(r=>`<tr onclick="state.selectedService='${r.name}';render(true)" style="${sel===r.name?"background:var(--hl)":""}">
+        <td><span class="row"><span style="width:9px;height:9px;border-radius:50%;background:${{ok:"var(--ok)",warn:"var(--warn)",crit:"var(--crit)"}[r.h]};box-shadow:0 0 6px ${{ok:"var(--ok)",warn:"var(--warn)",crit:"var(--crit)"}[r.h]}"></span>
+          <span><b>${r.name}</b><br><span class="dim" style="font-size:10px">${r.lang}</span></span></span></td>
+        <td class="num">${fmtNum(r.rps)}</td><td class="num" style="color:${r.err>.03?"var(--crit)":"inherit"}">${fmtPct(r.err)}</td><td class="num">${fmtDur(r.p99)}</td></tr>`).join("")}
+      </tbody></table></div></div>
+    ${sel?apmDetail(sel,from,to):""}
+  </div>`;
+  $("#apmSort").onchange=e=>{state.apmSort=e.target.value;render(true)};
+  if(sel){
+    drawChart($("#apmLat"),{series:["p50","p90","p99"].map((m,i)=>({name:m,color:["#64d2ff","#0a84ff","#bf5af2"][i],points:Sim.series(sel,m,from,to),fill:m==="p99"})),height:160,fmt:v=>fmtDur(v),incidents:Sim.incidents});
+    drawChart($("#apmRps"),{series:[{name:"req/s",color:"#30d158",points:Sim.series(sel,"rps",from,to),fill:true}],height:120,fmt:v=>fmtNum(v)+"/s"});
+    drawChart($("#apmErr"),{series:[{name:"errors",color:"#ff453a",points:Sim.series(sel,"err",from,to),fill:true}],height:120,fmt:v=>fmtPct(v),incidents:Sim.incidents});
+  }
+};
+function apmDetail(sel,from,to){
+  const s=SVC[sel];
+  const traces=[...Sim.traces].filter(t=>t.svcs.includes(sel)).slice(-40).reverse();
+  const opStats={};
+  Sim.traces.slice(-200).forEach(t=>t.spans.forEach(sp=>{if(sp.svc!==sel)return;
+    const o=opStats[sp.op]=opStats[sp.op]||{n:0,tot:0,err:0};o.n++;o.tot+=sp.dur;if(sp.status==="error")o.err++}));
+  const ops=Object.entries(opStats).sort((a,b)=>b[1].n-a[1].n).slice(0,6);
+  const maxN=Math.max(...ops.map(o=>o[1].n),1);
+  return `<div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+    <div class="card"><div class="card-h"><span style="width:10px;height:10px;border-radius:4px;background:${SVC_COLORS[sel]}"></span>
+      <b style="color:var(--txt);font-size:14px">${sel}</b> ${healthBadge(Sim.health(sel))}
+      <span class="dim">${s.lang} · ${s.type}</span><div class="grow"></div>
+      <button class="btn sm" onclick="openDetectorModal(null,'${sel}')">+ Detector</button>
+      <button class="xbtn" onclick="state.selectedService=null;render(true)">✕</button></div>
+      <div class="card-b chartwrap"><div class="dim" style="padding:2px 6px 4px;font-size:10.5px">LATENCY PERCENTILES</div><canvas id="apmLat"></canvas></div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;padding:0 12px 12px">
+        <div class="chartwrap"><div class="dim" style="padding:2px 6px 4px;font-size:10.5px">REQUEST RATE</div><canvas id="apmRps"></canvas></div>
+        <div class="chartwrap"><div class="dim" style="padding:2px 6px 4px;font-size:10.5px">ERROR RATE</div><canvas id="apmErr"></canvas></div>
+      </div></div>
+    <div class="grid" style="grid-template-columns:1fr 1fr">
+      <div class="card"><div class="card-h">Top operations</div><div class="card-b">
+        ${ops.map(([op,o])=>`<div style="padding:5px 4px">
+          <div class="row" style="font-size:11px"><span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(op)}</span><div class="grow"></div>
+            <span class="dim">${fmtDur(o.tot/o.n)} avg</span>${o.err?`<span style="color:var(--crit)">${o.err} err</span>`:""}</div>
+          <div class="hbar" style="margin-top:3px"><div style="width:${o.n/maxN*100}%;background:linear-gradient(90deg,${SVC_COLORS[sel]},${SVC_COLORS[sel]}88)"></div></div></div>`).join("")||'<div class="empty">no span data</div>'}
+      </div></div>
+      <div class="card"><div class="card-h">Recent traces through ${sel}</div><div class="card-b" style="max-height:290px;overflow-y:auto">
+        <table class="tbl"><tbody>${traces.slice(0,14).map(t=>`<tr onclick="openTrace('${t.traceId}')">
+          <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.name)}</td>
+          <td class="dim">${timeAgo(t.start)}</td><td class="num"><b>${fmtDur(t.dur)}</b></td>
+          <td>${t.errors?'<span class="badge b-crit"><span class="dot"></span>ERR</span>':'<span class="badge b-ok"><span class="dot"></span>OK</span>'}</td></tr>`).join("")||'<tr><td class="empty">none yet</td></tr>'}</tbody></table>
+      </div></div>
+    </div></div>`;
+}
+/* ---------- MAP ---------- */
+PAGES.map=function(){
+  $("#main").innerHTML=`<div class="pagehead"><h1>Service Map</h1><span class="sub">dependency topology · nodes pulse when degraded · click to inspect</span></div>
+  <div class="card"><div class="card-b mapwrap" id="bigMap" style="padding:10px"></div></div>
+  <div class="row" style="margin-top:12px;gap:18px">
+    <span class="statuspill"><span class="dot" style="color:var(--ok);background:var(--ok)"></span>Healthy</span>
+    <span class="statuspill"><span class="dot" style="color:var(--warn);background:var(--warn)"></span>Degraded</span>
+    <span class="statuspill"><span class="dot" style="color:var(--crit);background:var(--crit)"></span>Critical</span>
+    <span class="statuspill">━ animated edges = active traffic</span>
+  </div>`;
+  renderServiceMap($("#bigMap"));
+};
+/* ---------- DASHBOARDS ---------- */
+PAGES.dash=function(){
+  $("#main").innerHTML=`<div class="pagehead"><h1>Dashboards</h1><span class="sub">drag headers to reorder · fully customizable</span>
+    <div class="grow"></div>
+    <button class="btn" onclick="resetDash()">Reset</button>
+    <button class="btn primary" onclick="openPanelModal()">＋ Add panel</button></div>
+  <div class="dashgrid" id="dashgrid">${state.dashPanels.map(p=>dashPanelHtml(p)).join("")}</div>`;
+  state.dashPanels.forEach(p=>drawDashPanel(p));
+  bindDrag();
+};
+function dashPanelHtml(p){
+  return `<div class="card dpanel sizew-${p.w}" data-id="${p.id}" draggable="false">
+    <div class="card-h" draggable="true">${esc(p.title)}<div class="grow"></div>
+      <div class="tools">
+        <button class="btn sm ghost" title="Resize" onclick="cyclePanelSize('${p.id}')">⤢</button>
+        <button class="btn sm ghost" title="Edit" onclick="openPanelModal('${p.id}')">✎</button>
+        <button class="btn sm ghost" title="Remove" onclick="removePanel('${p.id}')" style="color:var(--crit)">✕</button>
+      </div></div>
+    <div class="card-b chartwrap" id="pb-${p.id}"></div></div>`;
+}
+function drawDashPanel(p){
+  const {from,to}=range();const el=$("#pb-"+p.id);if(!el)return;
+  const meta=METRIC_META[p.metric];
+  if(p.type==="big"){
+    const v=Sim.latest(p.service,p.metric);
+    const avg=Sim.agg(p.service,p.metric,from,to,"avg");
+    const up=v>=avg;
+    el.innerHTML=`<div style="padding:14px 8px 6px"><div style="font-size:34px;font-weight:800;letter-spacing:-1px">${meta.fmt(v)}</div>
+      <div style="font-size:11px;color:${up?"var(--ok)":"var(--crit)"}">${up?"▲":"▼"} vs ${meta.fmt(avg)} avg <span class="dim">· ${esc(p.service)}</span></div></div>
+      <canvas style="height:44px"></canvas>`;
+    drawChart($("canvas",el),{series:[{name:p.metric,color:SVC_COLORS[p.service],points:Sim.series(p.service,p.metric,from,to),fill:true}],height:44,sparkline:true});
+  } else if(p.type==="gauge"){
+    el.innerHTML=`<canvas style="height:120px"></canvas><div class="dim" style="text-align:center;font-size:10.5px;padding-bottom:4px">${esc(p.service)} · ${meta.label}</div>`;
+    drawGauge($("canvas",el),Sim.latest(p.service,p.metric),p.metric==="cpu"||p.metric==="mem"?100:Math.max(Sim.agg(p.service,p.metric,from,to,"max")*1.3,1),SVC_COLORS[p.service],meta.fmt);
+  } else if(p.type==="multi"){
+    el.innerHTML=`<canvas></canvas><div class="legend"><span class="li"><span class="sw" style="background:#64d2ff"></span>p50</span><span class="li"><span class="sw" style="background:#0a84ff"></span>p90</span><span class="li"><span class="sw" style="background:#bf5af2"></span>p99</span></div>`;
+    drawChart($("canvas",el),{series:["p50","p90","p99"].map((m,i)=>({name:m,color:["#64d2ff","#0a84ff","#bf5af2"][i],points:Sim.series(p.service,m,from,to),fill:m==="p99"})),height:150,fmt:v=>fmtDur(v),incidents:Sim.incidents});
+  } else {
+    el.innerHTML=`<canvas></canvas>`;
+    drawChart($("canvas",el),{series:[{name:meta.label,color:SVC_COLORS[p.service],points:Sim.series(p.service,p.metric,from,to),fill:p.type==="area"}],height:150,fmt:meta.fmt,incidents:Sim.incidents});
+  }
+}
+function cyclePanelSize(id){const p=state.dashPanels.find(x=>x.id===id);p.w={3:4,4:6,6:8,8:12,12:3}[p.w]||6;saveDash();render(true)}
+function removePanel(id){state.dashPanels=state.dashPanels.filter(p=>p.id!==id);saveDash();render(true)}
+function resetDash(){store.set("dashPanels",null);location.reload()}
+function saveDash(){store.set("dashPanels",state.dashPanels)}
+function bindDrag(){
+  let dragId=null;
+  $$("#dashgrid .dpanel .card-h").forEach(h=>{
+    h.addEventListener("dragstart",e=>{dragId=h.parentElement.dataset.id;h.parentElement.classList.add("dragging");e.dataTransfer.effectAllowed="move"});
+    h.addEventListener("dragend",()=>{$$(".dpanel").forEach(d=>d.classList.remove("dragging"))});
+  });
+  $$("#dashgrid .dpanel").forEach(d=>{
+    d.addEventListener("dragover",e=>e.preventDefault());
+    d.addEventListener("drop",e=>{e.preventDefault();
+      const overId=d.dataset.id;if(!dragId||dragId===overId)return;
+      const arr=state.dashPanels;const fi=arr.findIndex(p=>p.id===dragId),ti=arr.findIndex(p=>p.id===overId);
+      arr.splice(ti,0,arr.splice(fi,1)[0]);saveDash();render(true)});
+  });
+}
+function openPanelModal(id){
+  const p=id?state.dashPanels.find(x=>x.id===id):{title:"",type:"line",service:"frontend",metric:"rps",w:6};
+  openModal(`<div class="modal-h">${id?"Edit panel":"Add panel"}<button class="xbtn" onclick="closeModal()">✕</button></div>
+  <div class="modal-b"><div class="grid" style="grid-template-columns:1fr 1fr;gap:12px">
+    <label class="fld" style="grid-column:span 2">Title<input class="inp" id="pmTitle" value="${esc(p.title)}" placeholder="Panel title"></label>
+    <label class="fld">Visualization<select class="inp" id="pmType">${[["line","Line chart"],["area","Area chart"],["multi","Latency percentiles"],["big","Big number"],["gauge","Gauge"]].map(([v,l])=>`<option value="${v}" ${p.type===v?"selected":""}>${l}</option>`).join("")}</select></label>
+    <label class="fld">Width<select class="inp" id="pmW">${[[3,"S (¼)"],[4,"M (⅓)"],[6,"L (½)"],[8,"XL (⅔)"],[12,"Full"]].map(([v,l])=>`<option value="${v}" ${p.w==v?"selected":""}>${l}</option>`).join("")}</select></label>
+    <label class="fld">Service<select class="inp" id="pmSvc">${SERVICES.filter(s=>s.base.rps).map(s=>`<option ${p.service===s.name?"selected":""}>${s.name}</option>`).join("")}</select></label>
+    <label class="fld">Metric<select class="inp" id="pmMetric">${METRICS.map(m=>`<option value="${m}" ${p.metric===m?"selected":""}>${METRIC_META[m].label}</option>`).join("")}</select></label>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" onclick="closeModal()">Cancel</button>
+  <button class="btn primary" onclick="savePanel('${id||""}')">${id?"Save":"Add panel"}</button></div></div>`,true);
+}
+function savePanel(id){
+  const vals={title:$("#pmTitle").value,type:$("#pmType").value,w:+$("#pmW").value,service:$("#pmSvc").value,metric:$("#pmMetric").value};
+  if(!vals.title)vals.title=`${vals.service} — ${METRIC_META[vals.metric].label}`;
+  if(id){Object.assign(state.dashPanels.find(p=>p.id===id),vals)}else{state.dashPanels.push({id:uid(),...vals})}
+  saveDash();closeModal();render(true);
+}
+/* ---------- LOGS ---------- */
+PAGES.logs=function(full){
+  if(full||!$("#logList")){
+    $("#main").innerHTML=`<div class="pagehead"><h1>Log Observer</h1><span class="sub" id="logCount"></span>
+      <div class="grow"></div>
+      <div class="row"><span class="dim" style="font-size:11px">Live tail</span><div class="tgl ${state.liveTail?"on":""}" id="tailTgl"></div></div></div>
+    <div class="card" style="margin-bottom:12px"><div class="card-b" style="padding:12px">
+      <div class="row wrap">
+        <input class="inp grow" id="logQ" placeholder="🔍  Search logs… (message, trace id)" value="${esc(state.logQuery)}">
+        <select class="inp" id="logSvc"><option value="">All services</option>${SERVICES.filter(s=>s.base.rps).map(s=>`<option ${state.logSvc===s.name?"selected":""}>${s.name}</option>`).join("")}</select>
+        ${["DEBUG","INFO","WARN","ERROR"].map(s=>`<div class="pill sevpill ${state.logSevs.has(s)?"active":""}" data-sev="${s}"><span class="dot sev-${s}" style="background:currentColor"></span>${s}</div>`).join("")}
+      </div></div></div>
+    <div class="card" style="margin-bottom:12px"><div class="card-h">Volume by severity</div><div class="card-b chartwrap"><canvas id="logHist" style="height:90px"></canvas></div></div>
+    <div class="card"><div class="card-b" style="padding:4px 4px 8px;max-height:calc(100vh - 420px);overflow-y:auto" id="logList"></div></div>`;
+    $("#logQ").oninput=e=>{state.logQuery=e.target.value;PAGES.logs(false)};
+    $("#logSvc").onchange=e=>{state.logSvc=e.target.value;PAGES.logs(false)};
+    $("#tailTgl").onclick=()=>{state.liveTail=!state.liveTail;$("#tailTgl").classList.toggle("on")};
+    $$(".sevpill").forEach(p=>p.onclick=()=>{const s=p.dataset.sev;
+      state.logSevs.has(s)?state.logSevs.delete(s):state.logSevs.add(s);p.classList.toggle("active");PAGES.logs(false)});
+  }
+  const {from,to}=range();
+  const q=state.logQuery.toLowerCase();
+  const logs=Sim.logsIn(from,to).filter(l=>state.logSevs.has(l.sev)&&(!state.logSvc||l.svc===state.logSvc)&&(!q||l.msg.toLowerCase().includes(q)||(l.traceId||"").includes(q)||l.svc.includes(q)));
+  $("#logCount").textContent=`${logs.length} events in window`;
+  const show=logs.slice(-160).reverse();
+  $("#logList").innerHTML=show.map(l=>`<div class="logrow" onclick="openLogDetail('${l.id}')">
+    <span class="ts">${fmtClock(l.t)}</span><span class="sev-${l.sev}" style="font-weight:700">${l.sev}</span>
+    <span class="svc">${esc(l.svc)}</span><span class="msg">${l.traceId?"🔗 ":""}${esc(l.msg)}</span></div>`).join("")||'<div class="empty">no matching logs</div>';
+  // histogram: buckets stacked
+  const c=$("#logHist");const dpr=devicePixelRatio||1;const W=c.clientWidth||600,H=90;
+  c.width=W*dpr;c.height=H*dpr;const ctx=c.getContext("2d");ctx.scale(dpr,dpr);
+  const NB=60,bw=W/NB,buckets=Array.from({length:NB},()=>({INFO:0,DEBUG:0,WARN:0,ERROR:0}));
+  logs.forEach(l=>{const i=clamp(Math.floor((l.t-from)/(to-from)*NB),0,NB-1);buckets[i][l.sev]=(buckets[i][l.sev]||0)+1});
+  const maxB=Math.max(...buckets.map(b=>b.INFO+b.DEBUG+b.WARN+b.ERROR),1);
+  const colors={DEBUG:"rgba(140,150,180,.5)",INFO:"#0a84ff",WARN:"#ffd60a",ERROR:"#ff453a"};
+  buckets.forEach((b,i)=>{let y=H-2;["DEBUG","INFO","WARN","ERROR"].forEach(sv=>{const h=(b[sv]||0)/maxB*(H-8);if(!h)return;
+    ctx.fillStyle=colors[sv];ctx.beginPath();ctx.roundRect(i*bw+1,y-h,bw-2,h,2);ctx.fill();y-=h})});
+};
+function openLogDetail(id){
+  const l=Sim.logs.find(x=>x.id===id);if(!l)return;
+  openModal(`<div class="modal-h">Log event <span class="badge b-${l.sev==="ERROR"?"crit":l.sev==="WARN"?"warn":"info"}">${l.sev}</span><button class="xbtn" onclick="closeModal()">✕</button></div>
+  <div class="modal-b">
+    <div class="card" style="border-radius:14px;margin-bottom:12px"><div class="card-b" style="padding:14px"><div class="mono" style="font-size:12px;line-height:1.6">${esc(l.msg)}</div></div></div>
+    <table class="tbl">
+      <tr><td class="dim" style="width:160px">timestamp</td><td class="mono">${new Date(l.t).toISOString()}</td></tr>
+      <tr><td class="dim">service.name</td><td class="mono" style="color:${SVC_COLORS[l.svc]}">${esc(l.svc)}</td></tr>
+      <tr><td class="dim">severity</td><td class="mono">${l.sev}</td></tr>
+      <tr><td class="dim">deployment.environment</td><td class="mono">production</td></tr>
+      <tr><td class="dim">trace_id</td><td class="mono">${l.traceId?`<a href="#" onclick="closeModal();openTrace('${l.traceId}');return false">${l.traceId.slice(0,26)}… ↗</a>`:'<span class="dim">—</span>'}</td></tr>
+    </table></div>`,true);
+}
+/* ---------- ALERTS ---------- */
+PAGES.alerts=function(){
+  const firing=state.alerts;
+  $("#main").innerHTML=`<div class="pagehead"><h1>Alerts & Detectors</h1><span class="sub">threshold detectors evaluated every 3s against streaming metrics</span>
+    <div class="grow"></div><button class="btn primary" onclick="openDetectorModal()">＋ New detector</button></div>
+  <div class="grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px">
+    <div class="card kpi"><div class="label">Firing now</div><div class="val" style="color:${firing.length?"var(--crit)":"var(--ok)"}">${firing.length}</div><div class="delta dim">${firing.filter(a=>a.sev==="crit").length} critical · ${firing.filter(a=>a.sev==="warn").length} warning</div></div>
+    <div class="card kpi"><div class="label">Detectors</div><div class="val">${state.detectors.length}</div><div class="delta dim">${state.detectors.filter(d=>d.enabled).length} enabled</div></div>
+    <div class="card kpi"><div class="label">Events (session)</div><div class="val">${state.alertHistory.length}</div><div class="delta dim">triggered + resolved</div></div>
+  </div>
+  <div class="card" style="margin-bottom:14px"><div class="card-h">🔥 Active alerts</div><div class="card-b">
+    ${firing.length?`<table class="tbl"><thead><tr><th>Severity</th><th>Detector</th><th>Service</th><th class="num">Current</th><th class="num">Threshold</th><th>Since</th></tr></thead><tbody>
+    ${firing.map(a=>`<tr onclick="state.selectedService='${a.service}';go('apm')">
+      <td><span class="badge b-${a.sev==="crit"?"crit":a.sev==="warn"?"warn":"info"}"><span class="dot"></span>${a.sev.toUpperCase()}</span></td>
+      <td><b>${esc(a.name)}</b></td><td>${esc(a.service)}</td>
+      <td class="num" style="color:var(--crit)"><b>${METRIC_META[a.metric].fmt(a.value)}</b></td>
+      <td class="num dim">${METRIC_META[a.metric].fmt(a.threshold)}</td><td class="dim">${timeAgo(a.start)}</td></tr>`).join("")}</tbody></table>`
+    :'<div class="empty">✅ No alerts firing — all detectors green</div>'}
+  </div></div>
+  <div class="grid" style="grid-template-columns:3fr 2fr">
+    <div class="card"><div class="card-h">Detectors</div><div class="card-b">
+      <table class="tbl"><thead><tr><th></th><th>Name</th><th>Signal</th><th>Condition</th><th></th></tr></thead><tbody>
+      ${state.detectors.map(d=>`<tr>
+        <td style="width:44px"><div class="tgl ${d.enabled?"on":""}" onclick="toggleDetector('${d.id}')"></div></td>
+        <td><b>${esc(d.name)}</b><br><span class="dim" style="font-size:10px">${d.agg} over ${d.windowS}s</span></td>
+        <td><span class="mono" style="font-size:10.5px">${esc(d.service)}<br>${d.metric}</span></td>
+        <td class="mono" style="font-size:11px">${d.op} ${METRIC_META[d.metric].fmt(d.threshold)} <span class="badge b-${d.sev==="crit"?"crit":d.sev==="warn"?"warn":"info"}" style="margin-left:4px">${d.sev}</span></td>
+        <td style="white-space:nowrap"><button class="btn sm ghost" onclick="openDetectorModal('${d.id}')">✎</button><button class="btn sm ghost" style="color:var(--crit)" onclick="deleteDetector('${d.id}')">✕</button></td></tr>`).join("")}
+      </tbody></table></div></div>
+    <div class="card"><div class="card-h">Event history</div><div class="card-b" style="max-height:420px;overflow-y:auto">
+      ${state.alertHistory.slice(0,30).map(h=>`<div class="row" style="padding:7px 6px;border-bottom:1px solid var(--stroke2);font-size:11.5px">
+        <span>${h.event==="triggered"?"🔴":"🟢"}</span>
+        <div class="grow"><b>${esc(h.name)}</b> <span class="dim">${h.event}</span><br><span class="dim" style="font-size:10px">${esc(h.service)} · ${timeAgo(h.event==="resolved"?h.end:h.start)}</span></div></div>`).join("")||'<div class="empty">no events yet</div>'}
+    </div></div>
+  </div>`;
+};
+function toggleDetector(id){const d=state.detectors.find(x=>x.id===id);d.enabled=!d.enabled;store.set("detectors",state.detectors);render(true)}
+function deleteDetector(id){state.detectors=state.detectors.filter(d=>d.id!==id);store.set("detectors",state.detectors);render(true)}
+function openDetectorModal(id,presetSvc){
+  const d=id?state.detectors.find(x=>x.id===id):{name:"",service:presetSvc||"frontend",metric:"p99",op:">",threshold:500,windowS:120,agg:"avg",sev:"warn",enabled:true};
+  openModal(`<div class="modal-h">${id?"Edit detector":"New detector"}<button class="xbtn" onclick="closeModal()">✕</button></div>
+  <div class="modal-b"><div class="grid" style="grid-template-columns:1fr 1fr;gap:12px">
+    <label class="fld" style="grid-column:span 2">Name<input class="inp" id="dmName" value="${esc(d.name)}" placeholder="e.g. Checkout latency guard"></label>
+    <label class="fld">Service<select class="inp" id="dmSvc">${SERVICES.filter(s=>s.base.rps).map(s=>`<option ${d.service===s.name?"selected":""}>${s.name}</option>`).join("")}</select></label>
+    <label class="fld">Metric<select class="inp" id="dmMetric">${METRICS.map(m=>`<option value="${m}" ${d.metric===m?"selected":""}>${METRIC_META[m].label}</option>`).join("")}</select></label>
+    <label class="fld">Condition<div class="row"><select class="inp" id="dmOp" style="width:70px"><option ${d.op===">"?"selected":""}>&gt;</option><option ${d.op==="<"?"selected":""}>&lt;</option></select>
+      <input class="inp grow" id="dmThr" type="number" step="any" value="${d.threshold}"></div>
+      <span class="dim" style="font-size:10px">err is a fraction: 0.05 = 5%</span></label>
+    <label class="fld">Aggregation<div class="row"><select class="inp" id="dmAgg">${["avg","max","min","last"].map(a=>`<option ${d.agg===a?"selected":""}>${a}</option>`).join("")}</select>
+      <span class="dim">over</span><input class="inp" id="dmWin" type="number" value="${d.windowS}" style="width:80px"><span class="dim">sec</span></div></label>
+    <label class="fld">Severity<select class="inp" id="dmSev">${[["crit","🔴 Critical"],["warn","🟡 Warning"],["info","🔵 Info"]].map(([v,l])=>`<option value="${v}" ${d.sev===v?"selected":""}>${l}</option>`).join("")}</select></label>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" onclick="closeModal()">Cancel</button>
+  <button class="btn primary" onclick="saveDetector('${id||""}')">${id?"Save":"Create detector"}</button></div></div>`,true);
+}
+function saveDetector(id){
+  const vals={name:$("#dmName").value,service:$("#dmSvc").value,metric:$("#dmMetric").value,op:$("#dmOp").value.trim(),
+    threshold:parseFloat($("#dmThr").value)||0,agg:$("#dmAgg").value,windowS:parseInt($("#dmWin").value)||120,sev:$("#dmSev").value};
+  if(!vals.name)vals.name=`${vals.service} ${METRIC_META[vals.metric].label}`;
+  if(vals.op!=="<")vals.op=">";
+  if(id)Object.assign(state.detectors.find(d=>d.id===id),vals);
+  else state.detectors.push({id:uid(),enabled:true,...vals});
+  store.set("detectors",state.detectors);closeModal();go("alerts");
+}
+/* ---------- SETTINGS ---------- */
+PAGES.settings=function(){
+  const L=state.live;
+  $("#main").innerHTML=`<div class="pagehead"><h1>Settings</h1><span class="sub">data sources · chaos engine · appearance</span></div>
+  <div class="grid" style="grid-template-columns:1fr 1fr;align-items:start">
+    <div class="card"><div class="card-h">🔌 OpenTelemetry Demo data sources</div><div class="card-b" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+      <div class="dim" style="font-size:11.5px;line-height:1.55">Point Aurora at a running <b>OpenTelemetry Demo</b> (<span class="mono">docker compose up</span> in the otel demo repo). Metrics come from Prometheus (spanmetrics), traces from Jaeger. When endpoints are unreachable the built-in simulator keeps streaming realistic Astronomy Shop telemetry.</div>
+      <label class="fld">Prometheus URL<div class="row"><input class="inp grow mono" id="promUrl" value="${esc(L.prom)}">
+        <span class="statuspill"><span class="dot" style="color:${L.promOk?"var(--ok)":"var(--crit)"};background:${L.promOk?"var(--ok)":"var(--crit)"}"></span>${L.promOk?"connected":"offline"}</span></div></label>
+      <label class="fld">Jaeger Query URL<div class="row"><input class="inp grow mono" id="jaegerUrl" value="${esc(L.jaeger)}">
+        <span class="statuspill"><span class="dot" style="color:${L.jaegerOk?"var(--ok)":"var(--crit)"};background:${L.jaegerOk?"var(--ok)":"var(--crit)"}"></span>${L.jaegerOk?"connected":"offline"}</span></div></label>
+      <div class="row"><button class="btn primary" onclick="testLive()">Test & connect</button>
+        <span class="dim" style="font-size:11px">mode: <b style="color:${state.dataMode==="live"?"var(--ok)":"var(--info)"}">${state.dataMode==="live"?"LIVE":"SIMULATOR"}</b></span></div>
+      <div class="dim" style="font-size:10.5px;line-height:1.5">💡 Tip: the demo's default <span class="mono">docker-compose.yml</span> exposes Jaeger & Prometheus behind <span class="mono">frontend-proxy:8080</span>. Try <span class="mono">http://localhost:8080/prometheus</span> and <span class="mono">http://localhost:8080/jaeger/ui</span>, or expose ports 9090/16686 directly. Browser CORS may require <span class="mono">--web.cors.origin=".*"</span> on Prometheus.</div>
+    </div></div>
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div class="card"><div class="card-h">🧪 Chaos engine <span class="dim">· simulator only</span></div><div class="card-b" style="padding:14px;display:flex;flex-direction:column;gap:10px">
+        <div class="row"><span class="grow" style="font-size:12px">Random anomaly injection</span><div class="tgl ${state.autoIncidents?"on":""}" id="autoIncTgl"></div></div>
+        <div class="row wrap">
+          <button class="btn" onclick="Sim.inject('errors','payment');toast('warn','Chaos','Payment failures injected (6m)')">💳 Payment failures</button>
+          <button class="btn" onclick="Sim.inject('latency','checkout');toast('warn','Chaos','Checkout latency spike injected (6m)')">🐌 Checkout latency</button>
+          <button class="btn" onclick="Sim.inject('outage','product-catalog',4);toast('crit','Chaos','Catalog outage injected (4m)')">💥 Catalog outage</button>
+          <button class="btn" onclick="Sim.inject('traffic','frontend',8);toast('info','Chaos','Traffic surge injected (8m)')">📈 Traffic surge</button>
+          <button class="btn danger" onclick="Sim.clearIncidents();toast('ok','Chaos','All incidents cleared')">Clear all</button>
+        </div></div></div>
+      <div class="card"><div class="card-h">🎨 Appearance</div><div class="card-b" style="padding:14px">
+        <div class="row"><span class="grow" style="font-size:12px">Theme</span>
+          <div class="seg"><div class="pill ${state.theme==="dark"?"active":""}" onclick="setTheme('dark')">☾ Dark</div><div class="pill ${state.theme==="light"?"active":""}" onclick="setTheme('light')">☀ Light</div></div></div>
+      </div></div>
+      <div class="card"><div class="card-h">ℹ️ About</div><div class="card-b" style="padding:14px;font-size:11.5px;color:var(--txt2);line-height:1.6">
+        <b style="color:var(--txt)">Aurora Observability Cloud</b> — a single-file, in-browser observability platform inspired by Splunk Observability Cloud. Metrics, traces, logs, service map, detectors & alerting over the OpenTelemetry Demo (Astronomy Shop) topology. Layout, detectors and dashboards persist locally.</div></div>
+    </div>
+  </div>`;
+  $("#autoIncTgl").onclick=()=>{state.autoIncidents=!state.autoIncidents;$("#autoIncTgl").classList.toggle("on")};
+  $("#promUrl").onchange=e=>{state.live.prom=e.target.value;store.set("promUrl",e.target.value)};
+  $("#jaegerUrl").onchange=e=>{state.live.jaeger=e.target.value;store.set("jaegerUrl",e.target.value)};
+};
+function setTheme(t){state.theme=t;document.body.dataset.theme=t;store.set("theme",t);render(true)}
+/* ================= live OTel demo connectors ================= */
+Sim.liveSvcs=new Set();
+async function fetchT(url,ms=2500){
+  const c=new AbortController();const to=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal});clearTimeout(to);if(!r.ok)throw 0;return await r.json()}
+  finally{clearTimeout(to)}
+}
+const NAME_MAP={"frontend":"frontend","frontend-proxy":"frontend-proxy","frontendproxy":"frontend-proxy","cartservice":"cart","cart":"cart",
+ "productcatalogservice":"product-catalog","product-catalog":"product-catalog","currencyservice":"currency","currency":"currency",
+ "paymentservice":"payment","payment":"payment","shippingservice":"shipping","shipping":"shipping","emailservice":"email","email":"email",
+ "recommendationservice":"recommendation","recommendation":"recommendation","adservice":"ad","ad":"ad","checkoutservice":"checkout","checkout":"checkout",
+ "quoteservice":"quote","quote":"quote","frauddetectionservice":"fraud-detection","fraud-detection":"fraud-detection","accounting":"accounting",
+ "accountingservice":"accounting","kafka":"kafka","flagd":"flagd","load-generator":"load-generator","loadgenerator":"load-generator","postgresql":"postgresql","valkey-cart":"valkey-cart"};
+async function promQ(expr){
+  const u=state.live.prom.replace(/\/+$/,"")+"/api/v1/query?query="+encodeURIComponent(expr);
+  const j=await fetchT(u,3500);
+  if(j.status!=="success")throw 0;
+  return j.data.result;
+}
+async function testLive(){
+  const L=state.live;
+  try{await promQ("up");L.promOk=true}catch(e){L.promOk=false}
+  try{const j=await fetchT(L.jaeger.replace(/\/+$/,"")+"/api/services",2500);L.jaegerOk=Array.isArray(j.data)}catch(e){L.jaegerOk=false}
+  state.dataMode=(L.promOk||L.jaegerOk)?"live":"sim";
+  if(state.dataMode==="live"){toast("ok","Connected to OTel demo",`${L.promOk?"Prometheus ✓":""} ${L.jaegerOk?"Jaeger ✓":""} — streaming real telemetry`);pollLive()}
+  else if(state.page==="settings")toast("warn","No live endpoints reachable","Staying on simulator. Check URLs / CORS / that the demo is up.");
+  updateDsPill();if(state.page==="settings")render(true);
+}
+function updateDsPill(){
+  const live=state.dataMode==="live";
+  $("#dsPillTxt").textContent=live?`LIVE · OTel demo${state.live.promOk?" · prom":""}${state.live.jaegerOk?" · jaeger":""}`:"SIM · Astronomy Shop generator";
+  const d=$("#dsPill .dot");d.style.color=d.style.background=live?"var(--ok)":"var(--info)";
+}
+const PROM_EXPRS={
+  rps:`sum by(service_name)(rate(traces_span_metrics_calls_total[2m])) or sum by(service_name)(rate(calls_total[2m]))`,
+  err:`(sum by(service_name)(rate(traces_span_metrics_calls_total{status_code="STATUS_CODE_ERROR"}[2m])) or sum by(service_name)(rate(calls_total{status_code="STATUS_CODE_ERROR"}[2m]))) / (sum by(service_name)(rate(traces_span_metrics_calls_total[2m])) or sum by(service_name)(rate(calls_total[2m])))`,
+  p50:`histogram_quantile(0.50, sum by(service_name,le)(rate(traces_span_metrics_duration_milliseconds_bucket[2m])) or sum by(service_name,le)(rate(duration_milliseconds_bucket[2m])))`,
+  p90:`histogram_quantile(0.90, sum by(service_name,le)(rate(traces_span_metrics_duration_milliseconds_bucket[2m])) or sum by(service_name,le)(rate(duration_milliseconds_bucket[2m])))`,
+  p99:`histogram_quantile(0.99, sum by(service_name,le)(rate(traces_span_metrics_duration_milliseconds_bucket[2m])) or sum by(service_name,le)(rate(duration_milliseconds_bucket[2m])))`,
+};
+let livePollTimer=null;
+async function pollLive(){
+  if(livePollTimer)return;
+  const run=async()=>{
+    if(state.dataMode!=="live")return;
+    const t=Date.now();
+    if(state.live.promOk){
+      for(const m in PROM_EXPRS){
+        try{const res=await promQ(PROM_EXPRS[m]);
+          res.forEach(r=>{const svc=NAME_MAP[(r.metric.service_name||"").toLowerCase()];if(!svc||!Sim.buf[svc])return;
+            let v=parseFloat(r.value[1]);if(isNaN(v))return;
+            Sim.liveSvcs.add(svc);
+            const b=Sim.buf[svc][m];b.push({t,v});if(b.length>2200)b.shift();});
+        }catch(e){}
+      }
+    }
+    if(state.live.jaegerOk){
+      try{
+        const base=state.live.jaeger.replace(/\/+$/,"");
+        const sj=await fetchT(base+"/api/services",2500);
+        const svcName=(sj.data||[]).find(s=>/front/i.test(s))||sj.data?.[0];
+        if(svcName){
+          const tj=await fetchT(base+`/api/traces?service=${encodeURIComponent(svcName)}&limit=10&lookback=20m`,4000);
+          (tj.data||[]).forEach(tr=>{
+            if(Sim.traces.some(x=>x.traceId===tr.traceID))return;
+            const procs=tr.processes||{};
+            const spans=tr.spans.map(sp=>({id:sp.spanID,parent:(sp.references||[])[0]?.spanID||null,
+              svc:NAME_MAP[(procs[sp.processID]?.serviceName||"").toLowerCase()]||procs[sp.processID]?.serviceName||"unknown",
+              op:sp.operationName,start:sp.startTime/1000,dur:sp.duration/1000,
+              status:(sp.tags||[]).some(tg=>tg.key==="error"&&tg.value)||(sp.tags||[]).some(tg=>tg.key==="otel.status_code"&&tg.value==="ERROR")?"error":"ok",
+              attrs:Object.fromEntries((sp.tags||[]).slice(0,14).map(tg=>[tg.key,String(tg.value)]))}));
+            const root=spans.find(s=>!s.parent)||spans[0];
+            const t0=Math.min(...spans.map(s=>s.start));
+            Sim.traces.push({traceId:tr.traceID,start:t0,dur:Math.max(...spans.map(s=>s.start+s.dur))-t0,root:root.svc,name:root.op,
+              spans,errors:spans.filter(s=>s.status==="error").length,svcs:[...new Set(spans.map(s=>s.svc))]});
+          });
+          Sim.traces.sort((a,b)=>a.start-b.start);
+          if(Sim.traces.length>420)Sim.traces.splice(0,Sim.traces.length-420);
+        }
+      }catch(e){}
+    }
+  };
+  await run();
+  livePollTimer=setInterval(run,12000);
+}
+/* ================= boot ================= */
+function buildRangeSeg(){
+  const ranges=[["15m",15*60e3],["1h",3600e3],["4h",4*3600e3]];
+  $("#rangeSeg").innerHTML=ranges.map(([l,ms])=>`<div class="pill ${state.rangeMs===ms?"active":""}" data-ms="${ms}">${l}</div>`).join("");
+  $$("#rangeSeg .pill").forEach(p=>p.onclick=()=>{state.rangeMs=+p.dataset.ms;buildRangeSeg();render(true)});
+}
+let lastStep=Date.now();
+function tick(){
+  const now=Date.now();
+  if(!state.paused){
+    // catch up if tab was asleep (cap 40 steps)
+    let n=Math.min(Math.floor((now-lastStep)/3000),40)||1;
+    for(let i=n;i>=1;i--){
+      const t=now-(i-1)*3000;
+      if(state.dataMode==="live"){
+        // still simulate infra + services not covered by live data + logs
+        Sim.genLogs(t,1);Sim.stepPartial(t);
+      } else Sim.step(t);
+    }
+    lastStep=now;
+    evalDetectors();
+    render(false);
+  }
+}
+/* in live mode keep sim for cpu/mem and any service without live datapoints */
+Sim.stepPartial=function(t){
+  SERVICES.forEach(s=>{
+    const w=this.walk[s.name];
+    w.cpu=clamp(w.cpu+rnd(-1.6,1.6),6,97);w.mem=clamp(w.mem+rnd(-.5,.55),18,96);
+    const push=(m,v)=>{const b=this.buf[s.name][m];b.push({t,v});if(b.length>2200)b.shift()};
+    push("cpu",w.cpu);push("mem",w.mem);
+    if(!this.liveSvcs.has(s.name)){
+      const f=this.factors(s.name,t);
+      const wave=1+.13*Math.sin(t/730e3+s.name.length);
+      push("rps",s.base.rps*w.rps*wave*f.rps);push("err",clamp(s.base.err*w.err*f.err,0,.98));
+      const lat=s.base.lat*w.lat*f.lat;push("p50",lat);push("p90",lat*2);push("p99",lat*4);
+    }
+  });
+};
+function boot(){
+  document.body.dataset.theme=state.theme;
+  Sim.init();
+  buildSidebar();buildRangeSeg();updateDsPill();
+  $("#themeBtn").onclick=()=>setTheme(state.theme==="dark"?"light":"dark");
+  $("#pauseBtn").onclick=()=>{state.paused=!state.paused;
+    $("#pauseBtn").textContent=state.paused?"▶ Resume":"⏸ Pause";
+    $("#pauseBtn").classList.toggle("active",state.paused);
+    if(!state.paused){lastStep=Date.now()-3000;tick()}};
+  document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
+  window.addEventListener("resize",()=>render(false));
+  render(true);
+  evalDetectors();
+  setInterval(tick,3000);
+  // silent auto-detect of a locally running OTel demo
+  (async()=>{const L=state.live;
+    try{await promQ("up");L.promOk=true}catch(e){}
+    try{const j=await fetchT(L.jaeger.replace(/\/+$/,"")+"/api/services",1800);L.jaegerOk=Array.isArray(j.data)}catch(e){}
+    if(L.promOk||L.jaegerOk){state.dataMode="live";toast("ok","OTel demo detected",`Streaming live telemetry (${L.promOk?"Prometheus":""}${L.promOk&&L.jaegerOk?" + ":""}${L.jaegerOk?"Jaeger":""})`);pollLive()}
+    updateDsPill();
+  })();
+  setTimeout(()=>toast("info","Welcome to Aurora","Single pane of glass over the OTel Astronomy Shop. Try Settings → Chaos engine to trigger alerts."),1200);
+}
+boot();
+</script>
+</body>
+</html>
