@@ -509,7 +509,7 @@ function drawChart(canvas,opts){
     ctx.beginPath();
     pts.forEach((p,i)=>{const x=X(p.t),y=Y(p.v);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
     if(s.fill){const g=ctx.createLinearGradient(0,padT,0,padT+ih);
-      g.addColorStop(0,s.color+"55");g.addColorStop(1,s.color+"00");
+      const hx=s.color[0]==="#";g.addColorStop(0,hx?s.color+"55":s.color);g.addColorStop(1,hx?s.color+"00":"rgba(0,0,0,0)");
       ctx.save();ctx.lineTo(X(pts[pts.length-1].t),Y(vmin));ctx.lineTo(X(pts[0].t),Y(vmin));ctx.closePath();ctx.fillStyle=g;ctx.fill();ctx.restore();
       ctx.beginPath();pts.forEach((p,i)=>{const x=X(p.t),y=Y(p.v);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});}
     ctx.strokeStyle=s.color;ctx.lineWidth=opts.sparkline?1.4:1.8;ctx.lineJoin="round";ctx.stroke();
@@ -778,7 +778,7 @@ PAGES.overview=function(){
   drawChart($("#ovGold"),{series:gold,height:170,fmt:v=>fmtDur(v),incidents:Sim.incidents});
   drawChart($("#ovErr"),{series:errTop.map(e=>({name:e.s,color:SVC_COLORS[e.s],points:Sim.series(e.s,"err",from,to)})),height:170,fmt:v=>fmtPct(v),incidents:Sim.incidents});
   $$("#kpis .spark").forEach(c=>{const [svc,m]=c.dataset.pts.split("|");
-    drawChart(c,{series:[{name:m,color:"rgba(150,170,255,.9)",points:Sim.series(svc,m,from,to),fill:true}],height:38,sparkline:true})});
+    drawChart(c,{series:[{name:m,color:"#96aaff",points:Sim.series(svc,m,from,to),fill:true}],height:38,sparkline:true})});
 };
 /* ---------- APM ---------- */
 PAGES.apm=function(){
